@@ -1,0 +1,135 @@
+import React, { createContext, useContext, useState, useEffect } from 'react';
+import {
+  getUserData,
+  setAuthSession,
+  clearAuthSession,
+  apiRequest,
+  getAuthToken,
+  getDeviceId,
+  getDeviceName,
+} from '../api/client';
+
+const AuthContext = createContext(null);
+
+export function AuthProvider({ children }) {
+  const [user, setUser] = useState(() => getUserData());
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    // Check if token is still valid on startup
+    const currentUser = getUserData();
+    setUser(currentUser);
+    setLoading(false);
+  }, []);
+
+  const login = async (username, password) => {
+    const res = await apiRequest('/auth/login/', {
+      method: 'POST',
+      body: JSON.stringify({
+        username,
+        password,
+        device_id: getDeviceId(),
+        device_name: getDeviceName(),
+      }),
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || 'Login failed. Please check your credentials.');
+    }
+
+    const data = await res.json();
+    setAuthSession(data);
+    const updatedUser = {
+      user_id: data.user_id,
+      username: data.username,
+      first_name: data.first_name,
+      last_name: data.last_name,
+      role: data.role,
+      is_verified: data.is_verified ?? false,
+      face_verified: Boolean(data.face_verified),
+    };
+    setUser(updatedUser);
+    return updatedUser;
+  };
+
+  const loginWithSession = (data) => {
+    setAuthSession(data);
+    const updatedUser = {
+      user_id: data.user_id,
+      username: data.username,
+      first_name: data.first_name,
+      last_name: data.last_name,
+      role: data.role,
+      is_verified: data.is_verified ?? false,
+      face_verified: Boolean(data.face_verified),
+    };
+    setUser(updatedUser);
+    return updatedUser;
+  };
+
+  const logout = async () => {
+    try {
+      const refresh = localStorage.getItem('refresh_token');
+      if (refresh) {
+        await apiRequest('/auth/logout/', {
+          method: 'POST',
+          body: JSON.stringify({ refresh }),
+        });
+      }
+    } catch {
+      // Best-effort logout
+    } finally {
+      clearAuthSession();
+      setUser(null);
+    }
+  };
+
+  const refreshDoctorStatus = async () => {
+    if (!getAuthToken() || user?.role !== 'doctor') return;
+    try {
+      const res = await apiRequest('/doctor/profile/');
+      if (res.ok) {
+        const data = await res.json();
+        setUser((prev) => {
+          if (!prev) return null;
+          const next = { ...prev, is_verified: data.is_verified };
+          localStorage.setItem('user_data', JSON.stringify(next));
+          return next;
+        });
+      }
+    } catch (e) {
+      console.error('Failed to refresh doctor profile', e);
+    }
+  };
+
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        isAuthenticated: !!user,
+        isDoctor: user?.role === 'doctor',
+        isVerifiedDoctor: user?.role === 'doctor' && user?.is_verified,
+        isVerifiedStaff: Boolean(user?.is_verified),
+        isPatient: user?.role === 'patient',
+        isReceptionist: user?.role === 'receptionist',
+        isClaimsOfficer: user?.role === 'claims_officer',
+        isInsurerReviewer: user?.role === 'insurer_reviewer',
+        isAdmin: user?.role === 'admin',
+        login,
+        loginWithSession,
+        logout,
+        refreshDoctorStatus,
+        loading,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export const useAuth = () => {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used within AuthProvider');
+  return ctx;
+};

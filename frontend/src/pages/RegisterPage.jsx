@@ -1,0 +1,251 @@
+import React, { useState } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
+import { apiRequest } from '../api/client';
+import { UserPlus, ArrowRight, ShieldAlert } from 'lucide-react';
+
+import Button from '../components/ui/Button';
+import { Card, CardHeader, CardTitle, CardSubtitle, CardContent } from '../components/ui/Card';
+import Alert from '../components/ui/Alert';
+import Input from '../components/ui/Input';
+
+export default function RegisterPage() {
+  const navigate = useNavigate();
+
+  const [role, setRole] = useState('patient');
+  const [formData, setFormData] = useState({
+    username: '',
+    email: '',
+    password: '',
+    first_name: '',
+    last_name: '',
+    license_no: '',
+  });
+
+  const [licenceDoc, setLicenceDoc] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [successMsg, setSuccessMsg] = useState(null);
+
+  const handleChange = (e) => {
+    setFormData({ ...formData, [e.target.name]: e.target.value });
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+    setLoading(true);
+
+    try {
+      let res;
+      if (role === 'doctor' && licenceDoc) {
+        const fd = new FormData();
+        fd.append('role', role);
+        fd.append('username', formData.username);
+        fd.append('email', formData.email);
+        fd.append('password', formData.password);
+        fd.append('first_name', formData.first_name);
+        fd.append('last_name', formData.last_name);
+        fd.append('license_no', formData.license_no);
+        fd.append('licence_document', licenceDoc);
+        res = await apiRequest('/auth/register/', { method: 'POST', body: fd });
+      } else {
+        const payload = {
+          role,
+          username: formData.username,
+          email: formData.email,
+          password: formData.password,
+          first_name: formData.first_name,
+          last_name: formData.last_name,
+          ...(role === 'doctor' ? { license_no: formData.license_no } : {}),
+        };
+        res = await apiRequest('/auth/register/', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      }
+
+      const data = await res.json();
+      if (!res.ok) {
+        const messages = Object.entries(data)
+          .map(([key, val]) => `${key}: ${Array.isArray(val) ? val.join(' ') : val}`)
+          .join('\n');
+        throw new Error(messages || 'Registration failed.');
+      }
+
+      setSuccessMsg(data.detail);
+      setTimeout(() => {
+        navigate('/login');
+      }, 2500);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <main className="auth-page" role="main">
+      <div className="auth-page__container" style={{ maxWidth: '480px' }}>
+        <Card className="auth-card">
+          <CardHeader className="auth-card__header">
+            <div className="auth-card__icon-wrap">
+              <UserPlus size={26} aria-hidden="true" />
+            </div>
+            <CardTitle as="h1" className="auth-card__title">
+              Create Your Account
+            </CardTitle>
+            <CardSubtitle className="auth-card__subtitle">
+              Sign up for an NFC Medical ID profile or register as an authorized clinician.
+            </CardSubtitle>
+          </CardHeader>
+
+          <CardContent>
+            {error && (
+              <Alert variant="danger" onClose={() => setError(null)} className="auth-card__alert" style={{ marginBottom: '1rem' }}>
+                <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', margin: 0 }}>{error}</pre>
+              </Alert>
+            )}
+
+            {successMsg && (
+              <Alert variant="success" className="auth-card__alert" style={{ marginBottom: '1rem' }}>
+                {successMsg} Redirecting to login...
+              </Alert>
+            )}
+
+            <div className="role-selector-tabs" role="tablist" aria-label="Account role">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={role === 'patient'}
+                className={`role-tab ${role === 'patient' ? 'active' : ''}`}
+                onClick={() => setRole('patient')}
+              >
+                I am a Patient
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={role === 'doctor'}
+                className={`role-tab ${role === 'doctor' ? 'active' : ''}`}
+                onClick={() => setRole('doctor')}
+              >
+                I am a Doctor / Clinician
+              </button>
+            </div>
+
+            {role === 'doctor' && (
+              <Alert
+                variant="warning"
+                icon={ShieldAlert}
+                className="auth-card__alert"
+                style={{ marginBottom: '1rem' }}
+              >
+                Doctor accounts require admin review of your license number before full patient records can be accessed.
+              </Alert>
+            )}
+
+            <form onSubmit={handleSubmit} className="auth-card__form">
+              <div className="form-row-duo">
+                <Input
+                  label="First Name"
+                  name="first_name"
+                  required
+                  value={formData.first_name}
+                  onChange={handleChange}
+                  placeholder="First name"
+                  autoComplete="given-name"
+                />
+                <Input
+                  label="Last Name"
+                  name="last_name"
+                  required
+                  value={formData.last_name}
+                  onChange={handleChange}
+                  placeholder="Last name"
+                  autoComplete="family-name"
+                />
+              </div>
+
+              <Input
+                label="Username"
+                name="username"
+                required
+                value={formData.username}
+                onChange={handleChange}
+                placeholder="Unique username"
+                autoComplete="username"
+              />
+
+              <Input
+                label="Email Address"
+                type="email"
+                name="email"
+                required
+                value={formData.email}
+                onChange={handleChange}
+                placeholder="name@example.com"
+                autoComplete="email"
+              />
+
+              <Input
+                label="Password (min 8 chars)"
+                type="password"
+                name="password"
+                required
+                minLength={8}
+                value={formData.password}
+                onChange={handleChange}
+                placeholder="••••••••"
+                autoComplete="new-password"
+              />
+
+              {role === 'doctor' && (
+                <>
+                  <Input
+                    label="Medical License / Registration Number"
+                    name="license_no"
+                    required
+                    value={formData.license_no}
+                    onChange={handleChange}
+                    placeholder="e.g. MD-98765432"
+                  />
+                  <div>
+                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '4px' }}>
+                      Medical Licence Document (Optional PDF/JPG/PNG)
+                    </label>
+                    <input
+                      type="file"
+                      accept=".pdf,.jpg,.jpeg,.png"
+                      onChange={(e) => setLicenceDoc(e.target.files?.[0] || null)}
+                      style={{ fontSize: '12px', width: '100%' }}
+                    />
+                  </div>
+                </>
+              )}
+
+              <Button
+                type="submit"
+                variant="primary"
+                size="lg"
+                fullWidth
+                loading={loading}
+                icon={ArrowRight}
+                iconPosition="right"
+              >
+                {loading ? 'Creating Account...' : 'Complete Registration'}
+              </Button>
+            </form>
+
+            <div className="auth-card__footer">
+              <span>Already have an account? </span>
+              <Link to="/login" className="auth-card__link">
+                Sign In
+              </Link>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    </main>
+  );
+}

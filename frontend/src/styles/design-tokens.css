@@ -1,0 +1,180 @@
+/* ==========================================================================
+   NFC Medical ID — Design Tokens (Clinical & Emergency Design System)
+   WCAG AA Compliant • Mobile-First • Calm Clinical Neutrals • Red strictly for critical
+   ========================================================================== */
+
+:root {
+  /* ── 1. Color Palette: Clinical & Trustworthy Neutrals ─────────────────── */
+  --color-primary: #0284c7;             /* Medical Blue */
+  --color-primary-hover: #0369a1;
+  --color-primary-active: #075985;
+  --color-primary-light: #e0f2fe;
+  --color-primary-border: #bae6fd;
+  --color-primary-contrast: #ffffff;
+
+  /* ── Emergency & Critical Alerts (Strictly Reserved) ────────────────────── */
+  --color-emergency: #dc2626;           /* Blood Red for Immediate Emergency / Trauma */
+  --color-emergency-hover: #b91c1c;
+  --color-emergency-light: #fef2f2;
+  --color-emergency-border: #fecaca;
+  --color-emergency-text: #991b1b;
+  --color-emergency-contrast: #ffffff;
+
+  /* ── Clinical / Confirmed / Approved Statuses ───────────────────────────── */
+  --color-success: #15803d;             /* Clinical Emerald */
+  --color-success-hover: #166534;
+  --color-success-light: #f0fdf4;
+  --color-success-border: #bbf7d0;
+  --color-success-text: #14532d;
+  --color-success-contrast: #ffffff;
+
+  /* ── Pending / Advisory / Sublimit Warnings ────────────────────────────── */
+  --color-warning: #b45309;             /* Medical Amber */
+  --color-warning-hover: #92400e;
+  --color-warning-light: #fffbeb;
+  --color-warning-border: #fde68a;
+  --color-warning-text: #78350f;
+  --color-warning-contrast: #ffffff;
+
+  /* ── Restricted / Privileged Records (Doctor & Auditor Isolation) ───────── */
+  --color-restricted: #4338ca;          /* Sovereign Indigo */
+  --color-restricted-hover: #3730a3;
+  --color-restricted-light: #eef2ff;
+  --color-restricted-border: #c7d2fe;
+  --color-restricted-text: #312e81;
+
+  /* ── Neutral Canvas & Surface Foundations ───────────────────────────────── */
+  --color-bg-app: #f8fafc;              /* Slate 50 Clean Hospital Canvas */
+  --color-bg-surface: #ffffff;          /* Pure Card White */
+  --color-bg-surface-elevated: #ffffff;
+  --color-bg-subtle: #f1f5f9;           /* Slate 100 Subtle Fill */
+  --color-bg-muted: #e2e8f0;            /* Slate 200 */
+  --color-bg-overlay: rgba(15, 23, 42, 0.65);
+
+  /* ── Neutral Typography Colors (High Contrast WCAG AA >= 4.5:1) ─────────── */
+  --color-text-primary: #0f172a;        /* Deep Slate 900 for sharp readability */
+  --color-text-secondary: #334155;      /* Slate 700 */
+  --color-text-muted: #64748b;          /* Slate 500 */
+  --color-text-disabled: #94a3b8;       /* Slate 400 */
+  --color-text-inverse: #ffffff;
+
+  /* ── Borders & Dividers ─────────────────────────────────────────────────── */
+  --color-border: #e2e8f0;              /* Slate 200 */
+  --color-border-subtle: #cbd5e1;       /* Slate 300 */
+  --color-border-focus: var(--color-primary);
+
+  /* ── 2. Typography Scale (Min 16px Body for Touch Accessibility) ────────── */
+  --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-family-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+  --font-size-xs: 0.75rem;    /* 12px */
+  --font-size-sm: 0.875rem;   /* 14px */
+  --font-size-base: 1rem;     /* 16px - Base standard */
+  --font-size-lg: 1.125rem;   /* 18px */
+  --font-size-xl: 1.25rem;    /* 20px */
+  --font-size-2xl: 1.5rem;    /* 24px */
+  --font-size-3xl: 1.875rem;  /* 30px */
+  --font-size-4xl: 2.25rem;   /* 36px */
+
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+  --font-weight-extrabold: 800;
+
+  --line-height-tight: 1.25;
+  --line-height-normal: 1.5;
+  --line-height-relaxed: 1.625;
+
+  /* ── 3. Spacing Scale (4px Base Grid) ──────────────────────────────────── */
+  --space-0-5: 0.125rem; /* 2px */
+  --space-1: 0.25rem;    /* 4px */
+  --space-1-5: 0.375rem; /* 6px */
+  --space-2: 0.5rem;     /* 8px */
+  --space-2-5: 0.625rem; /* 10px */
+  --space-3: 0.75rem;    /* 12px */
+  --space-4: 1rem;       /* 16px */
+  --space-5: 1.25rem;    /* 20px */
+  --space-6: 1.5rem;     /* 24px */
+  --space-8: 2rem;       /* 32px */
+  --space-10: 2.5rem;    /* 40px */
+  --space-12: 3rem;      /* 48px */
+
+  /* ── 4. Touch Targets & Radii (Min 44px for Ergonomics under Stress) ─────── */
+  --touch-target-min: 44px;
+  --touch-target-emergency: 52px;
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-full: 9999px;
+
+  /* ── 5. Elevation & Shadows ─────────────────────────────────────────────── */
+  --shadow-xs: 0 1px 2px 0 rgba(15, 23, 42, 0.05);
+  --shadow-sm: 0 1px 3px 0 rgba(15, 23, 42, 0.08), 0 1px 2px -1px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 4px 6px -1px rgba(15, 23, 42, 0.08), 0 2px 4px -2px rgba(15, 23, 42, 0.06);
+  --shadow-lg: 0 10px 15px -3px rgba(15, 23, 42, 0.08), 0 4px 6px -4px rgba(15, 23, 42, 0.04);
+  --shadow-emergency: 0 8px 24px -4px rgba(220, 38, 38, 0.35);
+  --shadow-focus: 0 0 0 3px rgba(2, 132, 199, 0.35);
+
+  /* ── 6. Transitions ─────────────────────────────────────────────────────── */
+  --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-normal: 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* ── 7. Dark Mode Support ───────────────────────────────────────────────── */
+[data-theme="dark"] {
+  --color-primary: #38bdf8;
+  --color-primary-hover: #0ea5e9;
+  --color-primary-active: #0284c7;
+  --color-primary-light: #082f49;
+  --color-primary-border: #0369a1;
+  --color-primary-contrast: #0f172a;
+
+  --color-emergency: #f87171;
+  --color-emergency-hover: #ef4444;
+  --color-emergency-light: #450a0a;
+  --color-emergency-border: #7f1d1d;
+  --color-emergency-text: #fca5a5;
+
+  --color-success: #4ade80;
+  --color-success-hover: #22c55e;
+  --color-success-light: #052e16;
+  --color-success-border: #14532d;
+  --color-success-text: #86efac;
+
+  --color-warning: #fbbf24;
+  --color-warning-hover: #f59e0b;
+  --color-warning-light: #451a03;
+  --color-warning-border: #78350f;
+  --color-warning-text: #fde68a;
+
+  --color-restricted: #818cf8;
+  --color-restricted-hover: #6366f1;
+  --color-restricted-light: #1e1b4b;
+  --color-restricted-border: #3730a3;
+  --color-restricted-text: #c7d2fe;
+
+  --color-bg-app: #090d16;
+  --color-bg-surface: #111827;
+  --color-bg-surface-elevated: #1f2937;
+  --color-bg-subtle: #1e293b;
+  --color-bg-muted: #334155;
+  --color-bg-overlay: rgba(0, 0, 0, 0.8);
+
+  --color-text-primary: #f8fafc;
+  --color-text-secondary: #cbd5e1;
+  --color-text-muted: #94a3b8;
+  --color-text-disabled: #64748b;
+  --color-text-inverse: #0f172a;
+
+  --color-border: #1f2937;
+  --color-border-subtle: #374151;
+  --shadow-sm: 0 1px 3px 0 rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.5);
+  --shadow-emergency: 0 8px 24px -4px rgba(248, 113, 113, 0.25);
+  --shadow-focus: 0 0 0 3px rgba(56, 189, 248, 0.4);
+}

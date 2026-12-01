@@ -1,0 +1,31 @@
+# Python & Django
+backend/venv/
+backend/.env
+backend/db.sqlite3
+db.sqlite3
+*.log
+backend/__pycache__/
+backend/**/__pycache__/
+backend/*.pyc
+backend/staticfiles/
+backend/media/patient_photos/
+backend/media/patient_documents/
+backend/media/blood_group_proofs/
+
+# Node & Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.env.local
+
+# Binaries & OS
+cloudflared.exe
+*.h5
+*.onnx
+!backend/.deepface/weights/*.onnx
+backend/media/photos/Ramesh_test.jpg
+backend/media/photos/Ramesh_variant.jpg
+.DS_Store
+Thumbs.db
+
+.vercel
+AI Chatbot/
