@@ -43,8 +43,6 @@ export default function DoctorDashboard() {
 
   const [tagToken, setTagToken] = useState(urlToken || '');
   const [purpose, setPurpose] = useState('treatment');
-  const [patientQuery, setPatientQuery] = useState('');
-  const [patientDirectory, setPatientDirectory] = useState([]);
   const [scanDocType, setScanDocType] = useState('clinical_scan');
   const [scanTitle, setScanTitle] = useState('');
   const [scanNotes, setScanNotes] = useState('');
@@ -83,19 +81,15 @@ export default function DoctorDashboard() {
       setProfileLoading(true);
       try {
         await refreshDoctorStatus();
-        const [res, bioRes, dirRes] = await Promise.all([
+        const [res, bioRes] = await Promise.all([
           apiRequest('/doctor/profile/'),
           apiRequest('/doctor/face/status'),
-          apiRequest('/doctor/patients/'),
         ]);
         if (active && res.ok) {
           setDoctorProfile(await res.json());
         }
         if (active && bioRes.ok) {
           setBioStatus(await bioRes.json());
-        }
-        if (active && dirRes.ok) {
-          setPatientDirectory(await dirRes.json());
         }
       } catch {
         // ignore network check failure
@@ -277,18 +271,6 @@ export default function DoctorDashboard() {
     }
   };
 
-  const handlePatientSearch = async (q) => {
-    setPatientQuery(q);
-    try {
-      const res = await apiRequest(`/doctor/patients/?q=${encodeURIComponent(q.trim())}`);
-      if (res.ok) {
-        setPatientDirectory(await res.json());
-      }
-    } catch {
-      // ignore transient search error
-    }
-  };
-
   const handleUploadDoctorScan = async (e) => {
     e.preventDefault();
     if (!scanFile || !tagToken.trim()) {
@@ -435,7 +417,7 @@ export default function DoctorDashboard() {
 
         <PortalGuideStrip
           steps={[
-            { title: 'Find Patient', desc: 'Search by NFC ID or name from the directory.' },
+            { title: 'Search by NFC ID', desc: 'Enter or tap the patient’s unique NFC HealthTag ID.' },
             { title: 'Open Timed Session', desc: 'Pick a visit reason (60-min access, logged for patient).' },
             { title: 'Record Checkup & Bill', desc: 'Save diagnosis & prescription; sends draft bill to reception.' },
           ]}
@@ -561,11 +543,11 @@ export default function DoctorDashboard() {
           <CardContent>
             <form onSubmit={handleOpenPatientAccess} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '10px', alignItems: 'end' }}>
               <Input
-                label="Patient HealthTag Token"
+                label="Patient NFC ID (HealthTag Token)"
                 required
                 value={tagToken}
                 onChange={(e) => setTagToken(e.target.value)}
-                placeholder="e.g. anWsFn0II6K6Xrnpko6baw"
+                placeholder="Enter exact NFC ID (e.g. k9XmP2vQ8nL4wR7tY1zA3c)"
               />
               <Input
                 as="select"
@@ -581,35 +563,6 @@ export default function DoctorDashboard() {
                 {patientChart && !sessionExpired ? 'Re-Open Session (60m)' : 'Open Patient View (60m)'}
               </Button>
             </form>
-
-            {/* Patient Unique NFC ID Directory */}
-            <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--color-border)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
-                <strong style={{ fontSize: '12.5px' }}>Quick Patient NFC ID Lookup ({patientDirectory.length})</strong>
-                <input
-                  type="search"
-                  className="ui-input-control"
-                  style={{ maxWidth: '260px', padding: '5px 10px', fontSize: '12.5px' }}
-                  placeholder="Search patient name or NFC ID..."
-                  value={patientQuery}
-                  onChange={(e) => handlePatientSearch(e.target.value)}
-                />
-              </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                {patientDirectory.slice(0, 10).map((pat) => (
-                  <button
-                    key={pat.id}
-                    type="button"
-                    className={`ui-btn ui-btn--sm ${tagToken === pat.tag_token ? 'ui-btn--primary' : 'ui-btn--outline'}`}
-                    onClick={() => setTagToken(pat.tag_token)}
-                    title={`Select ${pat.name} (${pat.tag_token})`}
-                  >
-                    <span>{pat.name}</span>
-                    <code style={{ fontSize: '11px', opacity: 0.85 }}>{pat.tag_token}</code>
-                  </button>
-                ))}
-              </div>
-            </div>
           </CardContent>
         </Card>
 

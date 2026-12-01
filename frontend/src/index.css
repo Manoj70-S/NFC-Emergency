@@ -2693,7 +2693,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 
 .auth-page__container {
   width: 100%;
-  max-width: 440px;
+  max-width: 680px;
 }
 
 .auth-card__icon-wrap {

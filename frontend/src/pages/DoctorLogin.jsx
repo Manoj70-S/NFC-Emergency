@@ -136,19 +136,19 @@ export default function DoctorLogin() {
 
   return (
     <main className="auth-page" role="main">
-      <div className="auth-page__container">
+      <div className="auth-page__container" style={{ maxWidth: '680px', width: '100%' }}>
         <Card className="auth-card">
           <CardHeader className="auth-card__header">
             <div className="auth-card__icon-wrap">
               <Lock size={26} aria-hidden="true" />
             </div>
             <CardTitle as="h1" className="auth-card__title">
-              Sign In to Medical Portal
+              Sign In to HealthTag Portal
             </CardTitle>
             <CardSubtitle className="auth-card__subtitle">
               {redirectPath && redirectPath.includes('/records/')
-                ? 'Physician credentials required to access full medical history.'
-                : 'Access clinical charts, hospital reception desk, claims, or patient self-management.'}
+                ? 'Doctor credentials and face verification required to view full clinical history.'
+                : 'Sign in as Patient, Doctor, Receptionist, or Insurer Reviewer.'}
             </CardSubtitle>
           </CardHeader>
 
@@ -176,7 +176,7 @@ export default function DoctorLogin() {
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="e.g. doctor_verified or patient_alice"
+                placeholder="e.g. doctor_verified or patient_ramesh"
                 autoComplete="username"
               />
 
@@ -210,94 +210,77 @@ export default function DoctorLogin() {
               </Link>
             </div>
 
-            {/* Quick Test Demo Credentials */}
-            <div className="auth-card__quick-dev">
-              <span className="auth-card__quick-title">Quick Demo Personas:</span>
-              <div className="auth-card__quick-buttons">
-                <button
-                  type="button"
-                  className="ui-btn ui-btn--outline ui-btn--sm"
-                  onClick={() => fillQuickCredentials('doctor_verified', 'Doctor123!')}
-                >
-                  <Stethoscope size={13} className="text-success" aria-hidden="true" /> Verified Doctor
-                </button>
-                <button
-                  type="button"
-                  className="ui-btn ui-btn--outline ui-btn--sm"
-                  onClick={() => fillQuickCredentials('doctor_pending', 'Doctor123!')}
-                >
-                  <ShieldAlert size={13} className="text-warning" aria-hidden="true" /> Pending Doctor
-                </button>
-                <button
-                  type="button"
-                  className="ui-btn ui-btn--outline ui-btn--sm"
-                  onClick={() => fillQuickCredentials('receptionist_riya', 'Reception123!')}
-                >
-                  <Building2 size={13} className="text-primary" aria-hidden="true" /> Receptionist Riya
-                </button>
-                <button
-                  type="button"
-                  className="ui-btn ui-btn--outline ui-btn--sm"
-                  onClick={() => fillQuickCredentials('officer_karan', 'Claims123!')}
-                >
-                  <ShieldCheck size={13} className="text-warning" aria-hidden="true" /> Claims Officer
-                </button>
-                <button
-                  type="button"
-                  className="ui-btn ui-btn--outline ui-btn--sm"
-                  onClick={() => fillQuickCredentials('insurer_demo', 'InsurerDemo123!')}
-                >
-                  <ShieldCheck size={13} className="text-primary" aria-hidden="true" /> Insurer Reviewer (Demo)
-                </button>
-                <button
-                  type="button"
-                  className="ui-btn ui-btn--outline ui-btn--sm"
-                  onClick={() => fillQuickCredentials('patient_ramesh', 'Patient123!')}
-                >
-                  <UserCheck size={13} aria-hidden="true" /> Patient Ramesh
-                </button>
-                <button
-                  type="button"
-                  className="ui-btn ui-btn--outline ui-btn--sm"
-                  onClick={() => fillQuickCredentials('patient_suresh', 'Patient123!')}
-                >
-                  <UserCheck size={13} aria-hidden="true" /> Patient Suresh
-                </button>
-                <button
-                  type="button"
-                  className="ui-btn ui-btn--outline ui-btn--sm"
-                  onClick={() => fillQuickCredentials('patient_yashwanth', 'Patient123!')}
-                >
-                  <UserCheck size={13} aria-hidden="true" /> Patient Yashwanth
-                </button>
-                <button
-                  type="button"
-                  className="ui-btn ui-btn--outline ui-btn--sm"
-                  onClick={() => fillQuickCredentials('patient_alice', 'Patient123!')}
-                >
-                  <UserCheck size={13} aria-hidden="true" /> Patient Alice
-                </button>
-                <button
-                  type="button"
-                  className="ui-btn ui-btn--outline ui-btn--sm"
-                  onClick={() => fillQuickCredentials('patient_bhagyamma', 'Patient123!')}
-                >
-                  <UserCheck size={13} aria-hidden="true" /> Patient Bhagyamma
-                </button>
-                <button
-                  type="button"
-                  className="ui-btn ui-btn--outline ui-btn--sm"
-                  onClick={() => fillQuickCredentials('patient_prabhakar', 'Patient123!')}
-                >
-                  <UserCheck size={13} aria-hidden="true" /> Patient Prabhakar
-                </button>
-                <button
-                  type="button"
-                  className="ui-btn ui-btn--outline ui-btn--sm"
-                  onClick={() => fillQuickCredentials('patient_shankar', 'Patient123!')}
-                >
-                  <UserCheck size={13} aria-hidden="true" /> Patient Shankar
-                </button>
+            {/* Predefined Quick Demo Accounts (2x2 grid) */}
+            <div className="auth-card__quick-dev" style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid var(--color-border)' }}>
+              <span className="auth-card__quick-title" style={{ display: 'block', marginBottom: '10px' }}>
+                Quick Demo Accounts (Click to Autofill):
+              </span>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                  gap: '10px',
+                }}
+              >
+                {[
+                  {
+                    label: 'Doctor (Dr. Chen)',
+                    hint: 'Two-step face check',
+                    u: 'doctor_verified',
+                    p: 'Doctor123!',
+                    icon: Stethoscope,
+                    cls: 'text-success',
+                  },
+                  {
+                    label: 'Patient Ramesh',
+                    hint: 'NFC ID, bills & consent',
+                    u: 'patient_ramesh',
+                    p: 'Patient123!',
+                    icon: UserCheck,
+                    cls: 'text-primary',
+                  },
+                  {
+                    label: 'Receptionist Riya',
+                    hint: 'Beds & billing queue',
+                    u: 'receptionist_riya',
+                    p: 'Reception123!',
+                    icon: Building2,
+                    cls: 'text-primary',
+                  },
+                  {
+                    label: 'Insurance Reviewer',
+                    hint: 'NIM AI & claim review',
+                    u: 'insurer_demo',
+                    p: 'InsurerDemo123!',
+                    icon: ShieldCheck,
+                    cls: 'text-warning',
+                  },
+                ].map((acc) => {
+                  const Icon = acc.icon;
+                  return (
+                    <button
+                      key={acc.u}
+                      type="button"
+                      className="ui-btn ui-btn--outline ui-btn--sm"
+                      style={{
+                        justifyContent: 'flex-start',
+                        textAlign: 'left',
+                        padding: '10px 12px',
+                        height: 'auto',
+                        width: '100%',
+                      }}
+                      onClick={() => fillQuickCredentials(acc.u, acc.p)}
+                    >
+                      <Icon size={16} className={acc.cls} aria-hidden="true" />
+                      <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.25 }}>
+                        <span style={{ fontWeight: 600 }}>{acc.label}</span>
+                        <span style={{ fontSize: '11px', color: 'var(--color-text-muted)', fontWeight: 400 }}>
+                          {acc.hint}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </CardContent>

@@ -2998,14 +2998,11 @@ class DoctorPatientSearchView(APIView):
 
     def get(self, request):
         q = (request.query_params.get("q") or "").strip()
-        qs = Patient.objects.select_related("user").all()
-        if q:
-            qs = qs.filter(
-                Q(user__first_name__icontains=q)
-                | Q(user__last_name__icontains=q)
-                | Q(user__username__icontains=q)
-                | Q(tag_token__icontains=q)
-            )
+        if not q:
+            # Never expose a patient name directory without an explicit NFC ID search
+            return _no_store(Response([], status=status.HTTP_200_OK))
+
+        qs = Patient.objects.select_related("user").filter(Q(tag_token__iexact=q))
         results = [
             {
                 "id": p.pk,
@@ -3015,7 +3012,7 @@ class DoctorPatientSearchView(APIView):
                 "gender": p.gender,
                 "is_tag_active": p.is_tag_active,
             }
-            for p in qs.order_by("user__first_name", "user__last_name")[:25]
+            for p in qs.order_by("id")[:10]
         ]
         return _no_store(Response(results, status=status.HTTP_200_OK))
 
