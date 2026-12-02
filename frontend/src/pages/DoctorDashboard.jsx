@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import PortalGuideStrip from '../components/ui/PortalGuideStrip';
 import {
   Stethoscope,
   Search,
@@ -11,14 +10,17 @@ import {
   FileText,
   Pill,
   Plus,
-  Trash2,
   CheckCircle2,
-  CreditCard,
   User,
   Heart,
   ExternalLink,
   Camera,
   RefreshCw,
+  Copy,
+  Check,
+  Bot,
+  Send,
+  X,
 } from 'lucide-react';
 import { apiRequest, getAuthenticatedDownloadUrl } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -42,6 +44,14 @@ export default function DoctorDashboard() {
   const [bioBusy, setBioBusy] = useState(false);
 
   const [tagToken, setTagToken] = useState(urlToken || '');
+  const [copiedNfcId, setCopiedNfcId] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatMessages, setChatMessages] = useState([]);
+  const [chatInput, setChatInput] = useState('');
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState(null);
+  const [chatModel, setChatModel] = useState('');
+  const [chatPatientKey, setChatPatientKey] = useState(null);
   const [purpose, setPurpose] = useState('treatment');
   const [scanDocType, setScanDocType] = useState('clinical_scan');
   const [scanTitle, setScanTitle] = useState('');
@@ -58,22 +68,18 @@ export default function DoctorDashboard() {
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'documents' | 'checkup' | 'verify'
 
   // Today's Checkup Form
+  const [consultationType, setConsultationType] = useState('CONSULTATION');
   const [symptoms, setSymptoms] = useState('');
   const [diagnosis, setDiagnosis] = useState('');
   const [treatment, setTreatment] = useState('');
   const [notes, setNotes] = useState('');
   const [prescriptions, setPrescriptions] = useState([{ drug: '', dose: '', frequency: '', duration: '' }]);
+  const [focusedMedIdx, setFocusedMedIdx] = useState(null);
+  const [orderedXrays, setOrderedXrays] = useState([]);
   const [visitSaving, setVisitSaving] = useState(false);
   const [visitMsg, setVisitMsg] = useState(null);
   const [suggestedAllergies, setSuggestedAllergies] = useState([]);
   const [allergyStatusMsg, setAllergyStatusMsg] = useState(null);
-  const [activeVisitId, setActiveVisitId] = useState(null);
-
-  // Verification & Billing Hand-Off
-  const [identityConfirmed, setIdentityConfirmed] = useState(false);
-  const [billItems, setBillItems] = useState([{ description: 'Outpatient Clinical Consultation', category: 'OTHER', amount: '500.00' }]);
-  const [verifying, setVerifying] = useState(false);
-  const [verifyResult, setVerifyResult] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -128,6 +134,66 @@ export default function DoctorDashboard() {
     return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
   };
 
+  const copyNfcId = () => {
+    const val = patientChart?.patient?.nfc_id || tagToken.trim();
+    if (!val) return;
+    navigator.clipboard.writeText(val);
+    setCopiedNfcId(true);
+    setTimeout(() => setCopiedNfcId(false), 2000);
+  };
+
+  useEffect(() => {
+    const pid = patientChart?.patient?.id || null;
+    if (pid !== chatPatientKey) {
+      setChatMessages([]);
+      setChatError(null);
+      setChatPatientKey(pid);
+    }
+  }, [patientChart?.patient?.id, chatPatientKey]);
+
+  const sendDoctorChat = async (promptText = '') => {
+    const targetId = patientChart?.patient?.nfc_id || patientChart?.patient?.tag_token || tagToken.trim();
+    if (!targetId || chatLoading) return;
+    const trimmed = promptText.trim();
+    const historyToSend = chatMessages.map((m) => ({ role: m.role, content: m.content }));
+    if (trimmed) {
+      setChatMessages((prev) => [...prev, { role: 'user', content: trimmed }]);
+      setChatInput('');
+    } else if (chatMessages.length === 0) {
+      setChatMessages([{ role: 'user', content: 'Summarize all details about this patient.' }]);
+    }
+    setChatLoading(true);
+    setChatError(null);
+    try {
+      const res = await apiRequest(`/doctor/patients/${encodeURIComponent(targetId)}/ai-chat/`, {
+        method: 'POST',
+        body: JSON.stringify({
+          message: trimmed,
+          history: historyToSend,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setChatError(data.detail || `NVIDIA NIM error (HTTP ${res.status}).`);
+        return;
+      }
+      if (data.model) setChatModel(data.model);
+      setChatMessages((prev) => [...prev, { role: 'assistant', content: data.reply }]);
+    } catch {
+      setChatError('Network error contacting NVIDIA NIM patient assistant.');
+    } finally {
+      setChatLoading(false);
+    }
+  };
+
+  const handleToggleChat = () => {
+    const nextOpen = !chatOpen;
+    setChatOpen(nextOpen);
+    if (nextOpen && patientChart && !sessionExpired && chatMessages.length === 0 && !chatLoading) {
+      sendDoctorChat('');
+    }
+  };
+
   const handleOpenPatientAccess = async (e) => {
     if (e) e.preventDefault();
     const cleanToken = tagToken.trim();
@@ -137,10 +203,11 @@ export default function DoctorDashboard() {
     }
     setLoadingChart(true);
     setChartError(null);
-    setVerifyResult(null);
     setVisitMsg(null);
     setSuggestedAllergies([]);
     setAllergyStatusMsg(null);
+    setConsultationType(purpose === 'emergency' ? 'EMERGENCY_TRIAGE' : purpose === 'follow-up' ? 'FOLLOW_UP' : 'CONSULTATION');
+    setOrderedXrays([]);
     try {
       const res = await apiRequest(`/doctor/patients/${encodeURIComponent(cleanToken)}/?purpose=${encodeURIComponent(purpose)}`);
       const data = await res.json().catch(() => ({}));
@@ -150,14 +217,6 @@ export default function DoctorDashboard() {
       }
       setPatientChart(data);
       setSessionExpiresAt(data.session?.expires_at || null);
-      if (data.visits?.length > 0) {
-        setActiveVisitId(data.visits[0].id);
-      } else {
-        setActiveVisitId(null);
-      }
-      if (data.price_list?.CONSULTATION) {
-        setBillItems([{ description: 'Outpatient Clinical Consultation', category: 'OTHER', amount: String(data.price_list.CONSULTATION) }]);
-      }
       setActiveTab('overview');
     } catch {
       setChartError('Network error opening patient access session.');
@@ -214,11 +273,13 @@ export default function DoctorDashboard() {
       const res = await apiRequest(`/doctor/patients/${encodeURIComponent(tagToken.trim())}/visits/`, {
         method: 'POST',
         body: JSON.stringify({
+          consultation_type: consultationType,
           symptoms: symptoms.trim(),
           diagnosis: diagnosis.trim(),
           treatment: treatment.trim(),
           notes: notes.trim(),
           prescriptions: cleanedRx,
+          ordered_xrays: orderedXrays,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -226,9 +287,8 @@ export default function DoctorDashboard() {
         setChartError(data.detail || data.diagnosis?.[0] || data.symptoms?.[0] || 'Failed to save visit.');
         return;
       }
-      setActiveVisitId(data.visit.id);
       setSuggestedAllergies(data.suggested_allergies || []);
-      setVisitMsg(`Checkup #${data.visit.id} saved and sent to patient for confirmation.`);
+      setVisitMsg(`Checkup #${data.visit.id} completed and queued for Receptionist Desk to verify patient and generate bill.`);
       setPatientChart((prev) => prev ? {
         ...prev,
         last_checkup: data.visit,
@@ -238,36 +298,6 @@ export default function DoctorDashboard() {
       setChartError('Network error saving clinical visit.');
     } finally {
       setVisitSaving(false);
-    }
-  };
-
-  const handleRunVerification = async (e) => {
-    e.preventDefault();
-    if (!activeVisitId) {
-      setChartError('Save Today’s Checkup before running patient verification and billing hand-off.');
-      return;
-    }
-    setVerifying(true);
-    setChartError(null);
-    try {
-      const cleanItems = billItems.filter((i) => i.description.trim() && Number(i.amount) > 0);
-      const res = await apiRequest(`/doctor/visits/${activeVisitId}/verify/`, {
-        method: 'POST',
-        body: JSON.stringify({
-          identity_confirmed: identityConfirmed,
-          bill_items: cleanItems,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setChartError(data.detail || 'Verification check failed.');
-        return;
-      }
-      setVerifyResult(data);
-    } catch {
-      setChartError('Network error running verification check.');
-    } finally {
-      setVerifying(false);
     }
   };
 
@@ -415,14 +445,6 @@ export default function DoctorDashboard() {
           </div>
         </div>
 
-        <PortalGuideStrip
-          steps={[
-            { title: 'Search by NFC ID', desc: 'Enter or tap the patient’s unique NFC HealthTag ID.' },
-            { title: 'Open Timed Session', desc: 'Pick a visit reason (60-min access, logged for patient).' },
-            { title: 'Record Checkup & Bill', desc: 'Save diagnosis & prescription; sends draft bill to reception.' },
-          ]}
-        />
-
         {showBioPanel && (
           <Card style={{ marginBottom: '16px' }}>
             <CardHeader>
@@ -537,17 +559,17 @@ export default function DoctorDashboard() {
               Open Patient Session (Purpose Required)
             </CardTitle>
             <CardSubtitle>
-              Select clinical purpose before accessing identity, checkups, documents, or billing verification.
+              Select clinical purpose before accessing patient chart, documents, and recording today&apos;s checkup.
             </CardSubtitle>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleOpenPatientAccess} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '10px', alignItems: 'end' }}>
               <Input
-                label="Patient NFC ID (HealthTag Token)"
+                label="Patient NFC ID"
                 required
                 value={tagToken}
                 onChange={(e) => setTagToken(e.target.value)}
-                placeholder="Enter exact NFC ID (e.g. k9XmP2vQ8nL4wR7tY1zA3c)"
+                placeholder="Enter NFC ID (e.g. RAM-0001 or HealthTag token)"
               />
               <Input
                 as="select"
@@ -580,7 +602,6 @@ export default function DoctorDashboard() {
                 { id: 'overview', label: 'Patient & Last Checkup', icon: User },
                 { id: 'documents', label: `Scanned Documents (${patientChart.scanned_documents?.length || 0})`, icon: FileText },
                 { id: 'checkup', label: "Today's Checkup", icon: Pill },
-                { id: 'verify', label: 'Verify & Billing Hand-Off', icon: CreditCard },
               ].map((t) => {
                 const TabIcon = t.icon;
                 return (
@@ -624,6 +645,20 @@ export default function DoctorDashboard() {
                       </div>
                       <h2 style={{ margin: '2px 0 6px', fontSize: '1.35rem' }}>{patientChart.patient?.name}</h2>
                       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                        {(patientChart.patient?.nfc_id || tagToken.trim()) && (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '3px 10px', borderRadius: '999px', backgroundColor: '#F1F5F9', border: '1px solid #CBD5E1', fontSize: '12px', color: '#334155', fontWeight: 700 }}>
+                            <span>NFC ID: <code>{patientChart.patient?.nfc_id || tagToken.trim()}</code></span>
+                            <button
+                              type="button"
+                              onClick={copyNfcId}
+                              style={{ background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '999px', cursor: 'pointer', padding: '2px 8px', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700, color: '#0369A1' }}
+                              aria-label="Copy patient NFC ID"
+                            >
+                              {copiedNfcId ? <Check size={12} /> : <Copy size={12} />}
+                              <span>{copiedNfcId ? 'Copied' : 'Copy'}</span>
+                            </button>
+                          </span>
+                        )}
                         <Badge variant="emergency" icon={Heart} size="sm">
                           Blood Group: {patientChart.patient?.blood_group || 'UNKNOWN'}
                         </Badge>
@@ -787,12 +822,29 @@ export default function DoctorDashboard() {
                 <CardHeader>
                   <CardTitle as="h3" icon={Pill}>Today&apos;s Checkup &amp; Prescriptions</CardTitle>
                   <CardSubtitle>
-                    Saved visits enter patient PendingChange confirmation; patient confirmation does not block billing.
+                    Complete clinical checkup, medicines, and X-ray orders; Receptionist Desk handles verification, fixed pricing, and billing.
                   </CardSubtitle>
                 </CardHeader>
                 <CardContent>
                   {visitMsg && <Alert variant="success" style={{ marginBottom: '12px' }}>{visitMsg}</Alert>}
                   <form onSubmit={handleSaveVisit} style={{ display: 'grid', gap: '12px' }}>
+                    <Input
+                      as="select"
+                      label="Consultation Type"
+                      value={consultationType}
+                      onChange={(e) => setConsultationType(e.target.value)}
+                    >
+                      {(patientChart.clinical_options?.consultations?.length > 0
+                        ? patientChart.clinical_options.consultations
+                        : [
+                          { code: 'CONSULTATION', label: 'Doctor Consultation (Outpatient)' },
+                          { code: 'FOLLOW_UP', label: 'Doctor Follow-Up Consultation' },
+                          { code: 'EMERGENCY_TRIAGE', label: 'Doctor Emergency Consultation' },
+                        ]
+                      ).map((c) => (
+                        <option key={c.code} value={c.code}>{c.label}</option>
+                      ))}
+                    </Input>
                     <Input
                       label="Symptoms (Required)"
                       required
@@ -847,158 +899,342 @@ export default function DoctorDashboard() {
                         </Button>
                       </div>
                       <div style={{ display: 'grid', gap: '8px' }}>
-                        {prescriptions.map((rx, idx) => (
-                          <div key={idx} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '8px', alignItems: 'center' }}>
-                            <Input placeholder="Drug name" value={rx.drug} onChange={(e) => { const n = [...prescriptions]; n[idx].drug = e.target.value; setPrescriptions(n); }} />
-                            <Input placeholder="Dose (e.g. 500mg)" value={rx.dose} onChange={(e) => { const n = [...prescriptions]; n[idx].dose = e.target.value; setPrescriptions(n); }} />
-                            <Input placeholder="Frequency (1-0-1)" value={rx.frequency} onChange={(e) => { const n = [...prescriptions]; n[idx].frequency = e.target.value; setPrescriptions(n); }} />
-                            <Input placeholder="Duration (5 days)" value={rx.duration} onChange={(e) => { const n = [...prescriptions]; n[idx].duration = e.target.value; setPrescriptions(n); }} />
-                          </div>
-                        ))}
+                        {prescriptions.map((rx, idx) => {
+                          const allMeds = patientChart.clinical_options?.medicines || [
+                            'Dolo 650mg', 'Dolo 500mg', 'Domperidone 10mg', 'Doxycycline 100mg',
+                            'Paracetamol 500mg', 'Paracetamol 650mg', 'Azithromycin 500mg', 'Azithromycin 250mg',
+                            'Amoxicillin 500mg', 'Augmentin 625mg', 'Cefixime 200mg', 'Ciprofloxacin 500mg',
+                            'Ibuprofen 400mg', 'Diclofenac 50mg', 'Aceclofenac 100mg',
+                            'Pantoprazole 40mg', 'Omeprazole 20mg', 'Rabeprazole 20mg', 'Ondansetron 4mg',
+                            'Cetirizine 10mg', 'Levocetirizine 5mg', 'Montelukast 10mg',
+                            'Metformin 500mg', 'Atorvastatin 10mg', 'Amlodipine 5mg', 'Losartan 50mg',
+                          ];
+                          const q = (rx.drug || '').trim().toLowerCase();
+                          const medMatches = q
+                            ? [
+                              ...allMeds.filter((m) => m.toLowerCase().startsWith(q)),
+                              ...allMeds.filter((m) => !m.toLowerCase().startsWith(q) && m.toLowerCase().includes(q)),
+                            ].slice(0, 8)
+                            : allMeds.slice(0, 8);
+
+                          return (
+                            <div key={idx} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '8px', alignItems: 'center' }}>
+                              <div style={{ position: 'relative' }}>
+                                <Input
+                                  placeholder="Drug name (e.g. Dolo 650mg)"
+                                  autoComplete="off"
+                                  value={rx.drug}
+                                  onFocus={() => setFocusedMedIdx(idx)}
+                                  onBlur={() => setTimeout(() => setFocusedMedIdx((cur) => (cur === idx ? null : cur)), 150)}
+                                  onChange={(e) => {
+                                    const n = [...prescriptions];
+                                    n[idx].drug = e.target.value;
+                                    setPrescriptions(n);
+                                    setFocusedMedIdx(idx);
+                                  }}
+                                />
+                                {focusedMedIdx === idx && medMatches.length > 0 && (
+                                  <div
+                                    role="listbox"
+                                    style={{
+                                      position: 'absolute',
+                                      top: '100%',
+                                      left: 0,
+                                      right: 0,
+                                      zIndex: 30,
+                                      marginTop: '4px',
+                                      maxHeight: '210px',
+                                      overflowY: 'auto',
+                                      background: 'var(--color-bg-surface, #ffffff)',
+                                      border: '1px solid var(--color-border)',
+                                      borderRadius: '8px',
+                                      boxShadow: '0 8px 24px rgba(15, 23, 42, 0.14)',
+                                    }}
+                                  >
+                                    {medMatches.map((med) => (
+                                      <button
+                                        key={med}
+                                        type="button"
+                                        onMouseDown={(ev) => {
+                                          ev.preventDefault();
+                                          const n = [...prescriptions];
+                                          n[idx].drug = med;
+                                          const mgMatch = med.match(/(\d+(?:\.\d+)?\s?(?:mg|mcg|ml|g|iu))/i);
+                                          if (mgMatch && !n[idx].dose.trim()) {
+                                            n[idx].dose = mgMatch[1].replace(/\s+/g, '');
+                                          }
+                                          setPrescriptions(n);
+                                          setFocusedMedIdx(null);
+                                        }}
+                                        style={{
+                                          display: 'block',
+                                          width: '100%',
+                                          textAlign: 'left',
+                                          padding: '8px 10px',
+                                          fontSize: '13px',
+                                          border: 'none',
+                                          borderBottom: '1px solid var(--color-border)',
+                                          background: 'transparent',
+                                          cursor: 'pointer',
+                                        }}
+                                      >
+                                        {med}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                              <Input placeholder="Dose (e.g. 650mg)" value={rx.dose} onChange={(e) => { const n = [...prescriptions]; n[idx].dose = e.target.value; setPrescriptions(n); }} />
+                              <Input placeholder="Frequency (1-0-1)" value={rx.frequency} onChange={(e) => { const n = [...prescriptions]; n[idx].frequency = e.target.value; setPrescriptions(n); }} />
+                              <Input placeholder="Duration (5 days)" value={rx.duration} onChange={(e) => { const n = [...prescriptions]; n[idx].duration = e.target.value; setPrescriptions(n); }} />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <strong style={{ display: 'block', fontSize: '13px', marginBottom: '8px' }}>X-Rays / Scans Ordered</strong>
+                      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                        {(patientChart.clinical_options?.xrays || ['Chest X-Ray', 'Hand / Wrist X-Ray', 'Knee / Leg X-Ray', 'Spine X-Ray', 'Abdominal X-Ray', 'Dental X-Ray', 'CBC / Lab Panel']).map((xr) => {
+                          const checked = orderedXrays.includes(xr);
+                          return (
+                            <label key={xr} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 10px', borderRadius: '8px', border: '1px solid var(--color-border)', background: checked ? 'var(--color-primary-tint, #eff6ff)' : 'var(--color-bg-subtle)', fontSize: '13px', cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  if (e.target.checked) setOrderedXrays((p) => [...p, xr]);
+                                  else setOrderedXrays((p) => p.filter((item) => item !== xr));
+                                }}
+                              />
+                              <span>{xr}</span>
+                            </label>
+                          );
+                        })}
                       </div>
                     </div>
 
                     <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                       <Button type="submit" variant="primary" size="md" loading={visitSaving} icon={CheckCircle2}>
-                        Save Checkup
+                        Complete Checkup
                       </Button>
-                      {activeVisitId && (
-                        <Button type="button" variant="outline" size="md" onClick={() => setActiveTab('verify')}>
-                          Proceed to Verify &amp; Billing Hand-Off
-                        </Button>
-                      )}
                     </div>
                   </form>
                 </CardContent>
               </Card>
             )}
+          </>
+        )}
+      </div>
 
-            {/* Tab 4: Patient Verification & Draft Bill Hand-Off */}
-            {activeTab === 'verify' && (
-              <Card>
-                <CardHeader>
-                  <CardTitle as="h3" icon={CreditCard}>Patient Verification &amp; Billing Hand-Off</CardTitle>
-                  <CardSubtitle>
-                    Record vs verified document &amp; physical identity check. Mismatches block billing and flag for admin review.
-                  </CardSubtitle>
-                </CardHeader>
-                <CardContent>
-                  {!activeVisitId ? (
-                    <Alert variant="warning">Save Today&apos;s Checkup first before verifying and generating a draft bill.</Alert>
-                  ) : (
-                    <form onSubmit={handleRunVerification} style={{ display: 'grid', gap: '14px' }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '12px', borderRadius: '8px', border: '1px solid var(--color-border)', background: 'var(--color-bg-subtle)' }}>
-                        <input
-                          type="checkbox"
-                          checked={identityConfirmed}
-                          onChange={(e) => setIdentityConfirmed(e.target.checked)}
-                          className="ui-checkbox"
-                        />
-                        <span>
-                          <strong>Identity Check:</strong> Physical patient in front of me matches <strong>{patientChart.patient?.name}</strong> and the photo on record.
-                        </span>
-                      </label>
+      {/* Bottom-Left NVIDIA NIM Clinical Summary Chatbot */}
+      <div
+        style={{
+          position: 'fixed',
+          bottom: '20px',
+          left: '20px',
+          zIndex: 90,
+          maxWidth: 'calc(100vw - 24px)',
+        }}
+      >
+        {!chatOpen ? (
+          <button
+            type="button"
+            onClick={handleToggleChat}
+            aria-label="Open AI Patient Summary Chatbot"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '11px 16px',
+              borderRadius: '999px',
+              border: 'none',
+              background: 'linear-gradient(135deg, #0369A1 0%, #0284C7 100%)',
+              color: '#FFFFFF',
+              fontWeight: 700,
+              fontSize: '13.5px',
+              cursor: 'pointer',
+              boxShadow: '0 8px 22px rgba(2, 132, 199, 0.34)',
+            }}
+          >
+            <Bot size={18} aria-hidden="true" />
+            <span>AI Patient Summary</span>
+          </button>
+        ) : (
+          <div
+            role="dialog"
+            aria-label="AI Patient Clinical Summary Chatbot"
+            style={{
+              width: '370px',
+              maxWidth: '100%',
+              backgroundColor: '#FFFFFF',
+              border: '1px solid #CBD5E1',
+              borderRadius: '14px',
+              boxShadow: '0 14px 36px rgba(15, 23, 42, 0.22)',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                background: 'linear-gradient(135deg, #0369A1 0%, #0284C7 100%)',
+                color: '#FFFFFF',
+                padding: '12px 14px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, fontSize: '14px' }}>
+                  <Bot size={17} aria-hidden="true" />
+                  <span>AI Clinical Assistant</span>
+                </div>
+                <div style={{ fontSize: '11px', opacity: 0.9, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {patientChart?.patient
+                    ? `${patientChart.patient.name} · ${patientChart.patient.nfc_id || tagToken}`
+                    : 'NVIDIA NIM · Open a patient session'}
+                  {chatModel ? ` · ${chatModel.split('/').pop()}` : ''}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChatOpen(false)}
+                aria-label="Close AI Patient Summary Chatbot"
+                style={{
+                  background: 'rgba(255, 255, 255, 0.18)',
+                  border: 'none',
+                  borderRadius: '8px',
+                  color: '#FFFFFF',
+                  padding: '5px',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
 
-                      <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                          <strong style={{ fontSize: '13px' }}>Billing Line Items (Draft Bill)</strong>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            icon={Plus}
-                            onClick={() => setBillItems([...billItems, { description: '', category: 'OTHER', amount: '' }])}
-                          >
-                            Add Line Item
-                          </Button>
-                        </div>
-                        <div style={{ display: 'grid', gap: '8px' }}>
-                          {billItems.map((it, idx) => (
-                            <div key={idx} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr auto', gap: '8px', alignItems: 'center' }}>
-                              <Input
-                                placeholder="Item description"
-                                value={it.description}
-                                onChange={(e) => { const n = [...billItems]; n[idx].description = e.target.value; setBillItems(n); }}
-                              />
-                              <Input
-                                type="number"
-                                step="0.01"
-                                placeholder="Amount (₹)"
-                                value={it.amount}
-                                onChange={(e) => { const n = [...billItems]; n[idx].amount = e.target.value; setBillItems(n); }}
-                              />
-                              <button
-                                type="button"
-                                className="ui-btn-icon-danger"
-                                onClick={() => setBillItems(billItems.filter((_, i) => i !== idx))}
-                                aria-label="Remove item"
-                              >
-                                <Trash2 size={15} />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      <Button type="submit" variant="primary" size="md" loading={verifying} icon={ShieldCheck}>
-                        Verify Patient &amp; Create Draft Bill
-                      </Button>
-                    </form>
-                  )}
-
-                  {verifyResult && (
-                    <div style={{ marginTop: '16px', padding: '14px', borderRadius: '10px', border: '1px solid var(--color-border)' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
-                        <strong>Verification Result:</strong>
-                        <Badge variant={verifyResult.status === 'verified' ? 'success' : 'warning'}>
-                          {verifyResult.status_label}
-                        </Badge>
-                      </div>
-
-                      {verifyResult.verification?.details_json?.comparisons?.length > 0 && (
-                        <div className="table-responsive" style={{ marginBottom: '10px' }}>
-                          <table className="clinical-table">
-                            <thead>
-                              <tr>
-                                <th>Field</th>
-                                <th>Saved Record</th>
-                                <th>Document / Evidence</th>
-                                <th>Check</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {verifyResult.verification.details_json.comparisons.map((c) => (
-                                <tr key={c.field}>
-                                  <td><strong>{c.field}</strong></td>
-                                  <td>{c.record_value}</td>
-                                  <td>{c.evidence_value}</td>
-                                  <td>
-                                    <Badge variant={c.match ? 'success' : 'emergency'} size="sm">
-                                      {c.match ? 'Match' : 'Needs Review'}
-                                    </Badge>
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
-
-                      {verifyResult.bill_blocked ? (
-                        <Alert variant="danger">
-                          Bill creation BLOCKED due to mismatch or missing evidence. Case flagged for admin review.
-                        </Alert>
-                      ) : verifyResult.bill && (
-                        <Alert variant="success">
-                          Draft Bill #{verifyResult.bill.id} created (₹{verifyResult.bill.total_amount}) and sent to Receptionist Approval Queue ({verifyResult.bill.confirmation_flag}).
-                        </Alert>
-                      )}
+            <div
+              style={{
+                padding: '12px',
+                height: '290px',
+                overflowY: 'auto',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+                backgroundColor: '#F8FAFC',
+              }}
+            >
+              {!patientChart || sessionExpired ? (
+                <div style={{ fontSize: '13px', color: '#475569', backgroundColor: '#FFFFFF', padding: '12px', borderRadius: '10px', border: '1px solid #E2E8F0' }}>
+                  Open a patient session above (for example <code>RAM-0001</code>) to generate an instant NVIDIA NIM clinical summary and ask questions about their chart.
+                </div>
+              ) : (
+                <>
+                  {chatMessages.length === 0 && !chatLoading && (
+                    <div style={{ fontSize: '13px', color: '#475569', backgroundColor: '#FFFFFF', padding: '10px 12px', borderRadius: '10px', border: '1px solid #E2E8F0' }}>
+                      Ready to summarize vitals, allergies, visits, prescriptions, and lab reports for <strong>{patientChart.patient?.name}</strong>.
                     </div>
                   )}
-                </CardContent>
-              </Card>
+                  {chatMessages.map((m, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
+                        maxWidth: '90%',
+                        padding: '9px 12px',
+                        borderRadius: '10px',
+                        fontSize: '12.5px',
+                        lineHeight: 1.45,
+                        whiteSpace: 'pre-wrap',
+                        backgroundColor: m.role === 'user' ? '#0284C7' : '#FFFFFF',
+                        color: m.role === 'user' ? '#FFFFFF' : '#1E293B',
+                        border: m.role === 'user' ? 'none' : '1px solid #E2E8F0',
+                      }}
+                    >
+                      {m.content}
+                    </div>
+                  ))}
+                  {chatLoading && (
+                    <div style={{ alignSelf: 'flex-start', fontSize: '12px', color: '#0369A1', backgroundColor: '#E0F2FE', padding: '7px 11px', borderRadius: '10px', fontWeight: 600 }}>
+                      Summarizing patient chart with NVIDIA NIM…
+                    </div>
+                  )}
+                  {chatError && (
+                    <Alert variant="danger" onClose={() => setChatError(null)} style={{ fontSize: '12px' }}>
+                      {chatError}
+                    </Alert>
+                  )}
+                </>
+              )}
+            </div>
+
+            {patientChart && !sessionExpired && (
+              <>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', padding: '8px 10px', borderTop: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}>
+                  {[
+                    { label: 'Summarize All Details', q: '' },
+                    { label: 'Allergies & Risks', q: 'Highlight any allergies, high-risk flags, or medication contraindications.' },
+                    { label: 'Prescriptions', q: 'List current and recent prescriptions from clinical visits.' },
+                  ].map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      disabled={chatLoading}
+                      onClick={() => sendDoctorChat(chip.q)}
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 600,
+                        padding: '4px 9px',
+                        borderRadius: '999px',
+                        border: '1px solid #BAE6FD',
+                        backgroundColor: '#F0F9FF',
+                        color: '#0369A1',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (chatInput.trim()) sendDoctorChat(chatInput);
+                  }}
+                  style={{ display: 'flex', gap: '6px', padding: '8px 10px', borderTop: '1px solid #E2E8F0', backgroundColor: '#FFFFFF' }}
+                >
+                  <input
+                    type="text"
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    placeholder="Ask about this patient..."
+                    aria-label="Ask AI assistant about patient"
+                    disabled={chatLoading}
+                    className="ui-input"
+                    style={{ flex: 1, minHeight: '36px', padding: '6px 10px', fontSize: '12.5px' }}
+                  />
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    icon={Send}
+                    disabled={chatLoading || !chatInput.trim()}
+                    aria-label="Send question"
+                  >
+                    Send
+                  </Button>
+                </form>
+              </>
             )}
-          </>
+          </div>
         )}
       </div>
     </main>

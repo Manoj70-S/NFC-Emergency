@@ -17,8 +17,8 @@ import { Card, CardHeader, CardTitle, CardSubtitle, CardContent } from '../compo
 import Badge from '../components/ui/Badge';
 import Alert from '../components/ui/Alert';
 
-const TOTAL_FRAMES = 5;
-const FRAME_INTERVAL_MS = 200;
+const TOTAL_FRAMES = 6;
+const FRAME_INTERVAL_MS = 150;
 
 export default function FaceEnroll() {
   const navigate = useNavigate();
@@ -39,7 +39,7 @@ export default function FaceEnroll() {
   const [qualityHint, setQualityHint] = useState({ label: 'Checking camera...', ok: false });
   const [challengeNonce, setChallengeNonce] = useState(() => sessionStorage.getItem('face_challenge_nonce') || '');
   const [challengePrompt, setChallengePrompt] = useState(
-    () => sessionStorage.getItem('face_challenge_prompt') || 'Look straight at the camera, blink naturally, and gently turn slightly side to side.'
+    () => sessionStorage.getItem('face_challenge_prompt') || 'Look straight at the camera and blink once.'
   );
   const [cameraLabel, setCameraLabel] = useState('');
   const [cameraReady, setCameraReady] = useState(false);
@@ -146,10 +146,10 @@ export default function FaceEnroll() {
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!video || !canvas || video.readyState < 2) return null;
-    canvas.width = 400;
-    canvas.height = 300;
-    canvas.getContext('2d').drawImage(video, 0, 0, 400, 300);
-    return canvas.toDataURL('image/jpeg', 0.80).split(',')[1];
+    canvas.width = 320;
+    canvas.height = 240;
+    canvas.getContext('2d').drawImage(video, 0, 0, 320, 240);
+    return canvas.toDataURL('image/jpeg', 0.75).split(',')[1];
   }, []);
 
   const handleEnroll = useCallback(async () => {
@@ -227,7 +227,10 @@ export default function FaceEnroll() {
           sessionStorage.removeItem('face_challenge_prompt');
           const rawRedirect = sessionStorage.getItem('doctor_redirect_after_login') || '/doctor';
           sessionStorage.removeItem('doctor_redirect_after_login');
-          const redirect = rawRedirect.startsWith('/doctor') || rawRedirect.startsWith('/records') ? rawRedirect : '/doctor';
+          const redirect =
+            rawRedirect.startsWith('/doctor') || rawRedirect.startsWith('/records') || rawRedirect.startsWith('/t/')
+              ? rawRedirect
+              : '/doctor';
           setTimeout(() => navigate(redirect), 1300);
         } else {
           setTimeout(() => navigate('/doctor'), 1300);

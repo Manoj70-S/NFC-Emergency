@@ -10,7 +10,7 @@ export const WORKFLOW_STATUS_LABELS = {
   awaiting_patient: 'Waiting for Patient Confirmation',
   confirmed: 'Confirmed by Patient',
   disputed: 'Disputed by Patient',
-  claim_pending: 'Ready to Send to Insurer',
+  claim_pending: 'Consented — Awaiting Reception Dispatch',
   self_pay: 'Self-Pay (No Insurance Claim)',
   sent: 'Sent to Insurer (In Queue)',
   received: 'New in Insurer Queue',

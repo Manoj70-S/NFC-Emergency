@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { apiRequest, API_BASE, getAuthenticatedDownloadUrl } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -34,8 +34,10 @@ import {
   EyeOff,
   Send,
   ExternalLink,
-  MessageSquare,
   Bot,
+  Globe,
+  ChevronDown,
+  Check,
 } from 'lucide-react';
 
 import Button from '../components/ui/Button';
@@ -48,21 +50,21 @@ import { SkeletonEmergencyCard } from '../components/ui/Skeleton';
 
 const TRANSLATIONS = {
   en: {
-    heroTitle: 'HealthTag Emergency Card',
-    beacon: 'HEALTHTAG EMERGENCY CARD',
+    heroTitle: 'HealthTag Emergency Details',
+    beacon: 'HEALTHTAG EMERGENCY DETAILS',
     bloodGroup: 'BLOOD GROUP',
     allergies: 'KNOWN ALLERGIES (PATIENT OPT-IN)',
     conditions: 'CRITICAL CONDITIONS (PATIENT OPT-IN)',
     noneReported: 'None reported',
-    primaryContactSub: 'PRIMARY EMERGENCY CONTACT • TAP TO CALL',
-    secondaryContactSub: 'EMERGENCY CONTACT #2 • TAP TO CALL',
-    ambulanceSub: 'NATIONAL AMBULANCE SERVICE',
-    ambulanceTitle: 'Call Ambulance Hotline',
-    ambulanceNumber: 'Dial 108 (Toll-Free Immediate Dispatch)',
-    nearestHospitalSub: 'TRAUMA & EMERGENCY ROUTING',
-    nearestHospitalTitle: 'Navigate to Nearest Hospital (1-Tap)',
-    liveGpsReady: 'Live GPS Target',
-    openGoogleMaps: 'Open Google Maps ER Locator',
+    primaryContactSub: 'TAP TO CALL FAMILY NOW',
+    secondaryContactSub: 'BACKUP FAMILY CONTACT · TAP TO CALL',
+    ambulanceSub: 'CALL FOR HELP',
+    ambulanceTitle: 'Call Ambulance – 108',
+    ambulanceNumber: 'Dial 108 (Toll-Free Dispatch)',
+    nearestHospitalSub: 'FIND NEAREST HOSPITAL',
+    nearestHospitalTitle: 'Directions to Nearest Hospital',
+    liveGpsReady: 'Open Google Maps route from',
+    openGoogleMaps: 'Open Google Maps for directions to a nearby hospital.',
     doctorLoginTitle: 'Verified Hospital Staff Login',
     confidential: 'Confidential',
   },
@@ -176,9 +178,22 @@ export default function PublicTagPage() {
   const [gpsError, setGpsError] = useState(null);
   const [gpsSentNotice, setGpsSentNotice] = useState(null);
 
-  // Feature 2: Multi-Language Vernacular Switch
+  // Feature 2: Multi-Language Vernacular Switch (default: English, via compact top-right badge)
   const [selectedLang, setSelectedLang] = useState('en');
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const langMenuRef = useRef(null);
   const t = TRANSLATIONS[selectedLang] || TRANSLATIONS.en;
+
+  useEffect(() => {
+    if (!langMenuOpen) return undefined;
+    const onDocClick = (e) => {
+      if (langMenuRef.current && !langMenuRef.current.contains(e.target)) {
+        setLangMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [langMenuOpen]);
 
   const getFreshGps = () => {
     return new Promise((resolve) => {
@@ -235,7 +250,7 @@ export default function PublicTagPage() {
   // Manage generic page title & robots noindex on /t/ routes (never leak names in <title> or <meta>)
   useEffect(() => {
     const prevTitle = document.title;
-    document.title = 'HealthTag Emergency Card';
+    document.title = 'HealthTag Emergency Details';
 
     let robotsMeta = document.querySelector('meta[name="robots"]');
     const createdRobots = !robotsMeta;
@@ -586,6 +601,15 @@ export default function PublicTagPage() {
       if (docRes.ok) {
         sessionStorage.setItem('face_pending_token', docData.pending_token);
         sessionStorage.setItem('face_doctor_name', `${docData.first_name} ${docData.last_name}`);
+        if (docData.challenge_nonce) {
+          sessionStorage.setItem('face_challenge_nonce', docData.challenge_nonce);
+        }
+        if (docData.challenge_type || docData.challenge) {
+          sessionStorage.setItem('face_challenge', docData.challenge_type || docData.challenge);
+        }
+        if (docData.challenge_prompt) {
+          sessionStorage.setItem('face_challenge_prompt', docData.challenge_prompt);
+        }
         sessionStorage.setItem('doctor_redirect_after_login', `/t/${token}`);
 
         if (!docData.face_enrolled) {
@@ -804,7 +828,7 @@ export default function PublicTagPage() {
   const latestRecord = records[0] || null;
 
   return (
-    <main className="emergency-screen" role="main">
+    <main className="emergency-screen" role="main" style={{ backgroundColor: '#F1F5F9' }}>
       <div className="emergency-screen__container">
         {/* ─────────────────────────────────────────────────────────────
             SECTION 1: ANONYMIZED PUBLIC EMERGENCY CARD (NO LOGIN REQUIRED)
@@ -812,53 +836,109 @@ export default function PublicTagPage() {
             Shows ONLY: blood group, up to 2 relation+phone contacts with
             tap-to-call, plus allergies/conditions ONLY if patient opted in.
            ───────────────────────────────────────────────────────────── */}
-        <section className="emergency-hero" aria-label="HealthTag Emergency Card">
-          {/* Feature 2: Multi-Language Vernacular Switch */}
-          <div
-            className="emergency-lang-picker"
-            style={{
-              display: 'flex',
-              justifyContent: 'center',
-              gap: '6px',
-              marginBottom: 'var(--space-4)',
-              flexWrap: 'wrap',
-            }}
-          >
-            {[
-              { code: 'en', label: 'English' },
-              { code: 'hi', label: 'हिन्दी' },
-              { code: 'kn', label: 'ಕನ್ನಡ' },
-              { code: 'ta', label: 'தமிழ்' },
-              { code: 'te', label: 'తెలుగు' },
-            ].map((lang) => (
-              <button
-                key={lang.code}
-                type="button"
-                onClick={() => setSelectedLang(lang.code)}
-                className={`lang-chip ${selectedLang === lang.code ? 'active' : ''}`}
+        <section
+          className="emergency-hero"
+          aria-label="HealthTag Emergency Details"
+          style={{
+            position: 'relative',
+            backgroundColor: '#FFFFFF',
+            border: '1px solid #CBD5E1',
+            boxShadow: '0 2px 6px rgba(15, 23, 42, 0.06)',
+            color: '#334155',
+          }}
+        >
+          {/* Compact Language Switcher Pill on Top-Right Side (Default: EN) */}
+          <div ref={langMenuRef} style={{ position: 'absolute', top: '12px', right: '12px', zIndex: 20 }}>
+            <button
+              type="button"
+              aria-label="Choose language"
+              aria-expanded={langMenuOpen}
+              onClick={() => setLangMenuOpen((open) => !open)}
+              style={{
+                height: '32px',
+                padding: '0 10px',
+                borderRadius: '999px',
+                border: '1px solid var(--color-border, #cbd5e1)',
+                background: 'var(--color-bg-surface, #ffffff)',
+                color: 'var(--color-text-primary, #334155)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                boxShadow: '0 1px 3px rgba(15, 23, 42, 0.08)',
+              }}
+            >
+              <Globe size={14} aria-hidden="true" />
+              <span>{({ en: 'EN', hi: 'हिं', kn: 'ಕ', ta: 'த', te: 'ते' }[selectedLang] || 'EN')}</span>
+              <ChevronDown size={13} aria-hidden="true" />
+            </button>
+
+            {langMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Language options"
                 style={{
-                  padding: '6px 14px',
-                  borderRadius: '20px',
-                  border: selectedLang === lang.code ? '2px solid #0284c7' : '1px solid #cbd5e1',
-                  backgroundColor: selectedLang === lang.code ? '#e0f2fe' : '#ffffff',
-                  color: selectedLang === lang.code ? '#0369a1' : '#334155',
-                  fontWeight: selectedLang === lang.code ? 700 : 500,
-                  fontSize: '13px',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
+                  position: 'absolute',
+                  top: '42px',
+                  right: 0,
+                  minWidth: '150px',
+                  background: 'var(--color-bg-surface, #ffffff)',
+                  border: '1px solid var(--color-border, #e2e8f0)',
+                  borderRadius: '10px',
+                  boxShadow: '0 8px 24px rgba(15, 23, 42, 0.14)',
+                  padding: '6px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '2px',
                 }}
               >
-                {lang.label}
-              </button>
-            ))}
+                {[
+                  { code: 'en', label: 'English' },
+                  { code: 'hi', label: 'हिन्दी' },
+                  { code: 'kn', label: 'ಕನ್ನಡ' },
+                  { code: 'ta', label: 'தமிழ்' },
+                  { code: 'te', label: 'తెలుగు' },
+                ].map((lang) => {
+                  const isActive = selectedLang === lang.code;
+                  return (
+                    <button
+                      key={lang.code}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={isActive}
+                      onClick={() => {
+                        setSelectedLang(lang.code);
+                        setLangMenuOpen(false);
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                        width: '100%',
+                        padding: '8px 10px',
+                        borderRadius: '6px',
+                        border: 'none',
+                        background: isActive ? 'var(--color-primary-light, #e0f2fe)' : 'transparent',
+                        color: isActive ? 'var(--color-primary, #0369a1)' : 'var(--color-text-primary, #334155)',
+                        fontWeight: isActive ? 700 : 500,
+                        fontSize: '13px',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <span>{lang.label}</span>
+                      {isActive && <Check size={14} aria-hidden="true" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
-          <div className="emergency-hero__beacon" role="status" aria-live="polite">
-            <span className="emergency-hero__pulse-dot" aria-hidden="true" />
-            <span className="emergency-hero__beacon-text">{t.beacon}</span>
-          </div>
-
-          <h1 className="emergency-hero__patient-name">
+          <h1 className="emergency-hero__patient-name" style={{ marginTop: '20px' }}>
             {t.heroTitle}
           </h1>
 
@@ -902,322 +982,398 @@ export default function PublicTagPage() {
               )}
             </div>
           )}
+        </section>
 
-          {/* Real-time Emergency Tap Log Notification */}
-          <div className="emergency-dispatch-pill" role="status">
-            <CheckCircle2 size={16} className="text-success" aria-hidden="true" />
-            <span>NFC Scan Logged: Next-of-kin notification dispatched.</span>
-          </div>
+        {/* ─────────────────────────────────────────────────────────────
+            STEP 1: CALL FOR HELP (AMBULANCE & FAMILY)
+           ───────────────────────────────────────────────────────────── */}
+        <div
+          style={{
+            backgroundColor: '#FFFFFF',
+            border: '1px solid #CBD5E1',
+            borderRadius: '14px',
+            padding: '16px',
+            textAlign: 'left',
+            boxShadow: '0 2px 6px rgba(15, 23, 42, 0.06)',
+          }}
+        >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+              <strong style={{ fontSize: '13px', letterSpacing: '0.5px', color: '#334155' }}>
+                {t.ambulanceSub}
+              </strong>
+              <PhoneCall size={17} style={{ color: '#DC2626' }} aria-hidden="true" />
+            </div>
 
-          {/* ─────────────────────────────────────────────────────────────
-              LIVE GPS EMERGENCY LOCATION DISPATCH CARD
-             ───────────────────────────────────────────────────────────── */}
-          <Card
-            className="emergency-location-dispatch-card"
-            style={{
-              marginBottom: 'var(--space-4)',
-              border: '2px solid var(--color-primary, #0284c7)',
-              background: 'linear-gradient(180deg, #f0f9ff 0%, #e0f2fe 100%)',
-              boxShadow: '0 4px 12px rgba(2, 132, 199, 0.08)',
-            }}
-          >
-            <CardContent style={{ padding: '16px' }}>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: '10px',
-                  flexWrap: 'wrap',
-                  gap: '8px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <MapPin size={20} style={{ color: '#0284c7' }} aria-hidden="true" />
-                  <strong style={{ fontSize: '14px', letterSpacing: '0.5px', color: '#0369a1' }}>
-                    LIVE GPS LOCATION SHARING
-                  </strong>
-                </div>
-                {gpsCoords ? (
-                  <Badge variant="success" size="sm" icon={CheckCircle2}>
-                    GPS Locked ({gpsCoords.latitude.toFixed(4)}, {gpsCoords.longitude.toFixed(4)})
-                  </Badge>
-                ) : gpsLoading ? (
-                  <Badge variant="warning" size="sm" icon={Clock}>
-                    Acquiring GPS...
-                  </Badge>
-                ) : (
-                  <Badge variant="secondary" size="sm">
-                    GPS Ready
-                  </Badge>
-                )}
-              </div>
+            <a
+              href="tel:108"
+              id="emergency-call-ambulance-btn"
+              aria-label={t.ambulanceTitle}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '10px',
+                width: '100%',
+                minHeight: '52px',
+                padding: '12px 16px',
+                borderRadius: '10px',
+                backgroundColor: '#DC2626',
+                color: '#FFFFFF',
+                fontWeight: 700,
+                fontSize: '16px',
+                textDecoration: 'none',
+                boxShadow: '0 4px 12px rgba(220, 38, 38, 0.22)',
+              }}
+            >
+              <Ambulance size={22} aria-hidden="true" />
+              <span>{t.ambulanceTitle}</span>
+            </a>
 
-              <p style={{ fontSize: '13px', color: '#334155', margin: '0 0 12px 0', lineHeight: 1.4 }}>
-                Dispatch live Google Maps location pin directly to the primary emergency contact{' '}
-                <strong>
-                  ({primaryContact ? `${primaryContact.relation}${primaryContact.masked_name ? ` · ${primaryContact.masked_name}` : ''}` : 'Next-of-Kin'})
-                </strong>{' '}
-                via 1-tap WhatsApp or SMS.
-              </p>
-
-              {primaryContact ? (
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="md"
-                    icon={MessageSquare}
-                    style={{
-                      flex: '1 1 170px',
-                      backgroundColor: '#16a34a',
-                      borderColor: '#15803d',
-                      color: '#ffffff',
-                      fontWeight: 600,
-                    }}
-                    onClick={() => handleShareGps('whatsapp')}
-                  >
-                    Send via WhatsApp
-                  </Button>
-
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="md"
-                    icon={Send}
-                    style={{
-                      flex: '1 1 170px',
-                      backgroundColor: '#0284c7',
-                      borderColor: '#0369a1',
-                      color: '#ffffff',
-                      fontWeight: 600,
-                    }}
-                    onClick={() => handleShareGps('sms')}
-                  >
-                    Send via SMS
-                  </Button>
-
-                  {gpsCoords && (
-                    <a
-                      href={`https://maps.google.com/?q=${gpsCoords.latitude},${gpsCoords.longitude}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="ui-btn ui-btn--outline ui-btn--md"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        textDecoration: 'none',
-                        backgroundColor: '#ffffff',
-                        fontSize: '13px',
-                      }}
-                    >
-                      <MapPin size={16} /> View Map
-                    </a>
-                  )}
-                </div>
-              ) : (
-                <p style={{ fontSize: '12px', color: '#64748b', margin: 0 }}>
-                  No emergency contact registered for this tag.
-                </p>
-              )}
-
-              {gpsSentNotice && (
-                <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#0369a1', fontWeight: 600 }}>
-                  <CheckCircle2 size={14} className="text-success" />
-                  <span>{gpsSentNotice}</span>
-                </div>
-              )}
-
-              {gpsError && !gpsCoords && (
-                <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px', color: '#b91c1c' }}>
-                  <span>{gpsError}</span>
-                  <button
-                    type="button"
-                    onClick={requestGps}
-                    style={{ background: 'none', border: 'none', textDecoration: 'underline', color: '#0284c7', cursor: 'pointer', fontWeight: 600, padding: 0 }}
-                  >
-                    Retry GPS
-                  </button>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* ─────────────────────────────────────────────────────────────
-              ONE-TAP ACTION BUTTONS (RELATION + PHONE ONLY, NEVER NAMES)
-             ───────────────────────────────────────────────────────────── */}
-          <div className="emergency-actions-stack">
-            {primaryContact ? (
-              <a
-                href={`tel:${primaryContact.phone}`}
-                className="emergency-call-btn emergency-call-btn--contact"
-                id="emergency-call-contact-btn"
-                aria-label={`Call emergency contact (${primaryContact.relation}) at ${primaryContact.phone}`}
-              >
-                <div className="emergency-call-btn__icon-wrap">
-                  <PhoneCall size={26} aria-hidden="true" />
-                </div>
-                <div className="emergency-call-btn__content">
-                  <span className="emergency-call-btn__subtitle">{t.primaryContactSub}</span>
-                  <strong className="emergency-call-btn__title">
-                    {primaryContact.relation}
-                    {primaryContact.masked_name && (
-                      <span style={{ opacity: 0.9, fontWeight: 500, fontSize: '15px' }}>
-                        {' '}&bull; {primaryContact.masked_name}
-                      </span>
-                    )}
-                  </strong>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span className="emergency-call-btn__number">
-                      {showPlainPhone1 ? primaryContact.phone : maskPhoneNumber(primaryContact.phone)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setShowPlainPhone1(!showPlainPhone1);
-                      }}
-                      title={showPlainPhone1 ? 'Hide digits' : 'Reveal full number'}
-                      style={{
-                        background: 'rgba(255, 255, 255, 0.25)',
-                        border: 'none',
-                        borderRadius: '4px',
-                        cursor: 'pointer',
-                        padding: '2px 6px',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        color: 'inherit',
-                      }}
-                      aria-label={showPlainPhone1 ? 'Hide digits' : 'Reveal full number'}
-                    >
-                      {showPlainPhone1 ? <EyeOff size={14} /> : <Eye size={14} />}
-                    </button>
-                  </div>
-                </div>
-              </a>
-            ) : (
-              <Alert variant="warning" className="emergency-no-contact-alert">
+            {!primaryContact && (
+              <Alert variant="warning" className="emergency-no-contact-alert" style={{ marginTop: '12px' }}>
                 No emergency contact number configured on this HealthTag.
               </Alert>
             )}
 
-            <a
-              href="tel:108"
-              className="emergency-call-btn emergency-call-btn--ambulance"
-              id="emergency-call-ambulance-btn"
-              aria-label={t.ambulanceTitle}
-            >
-              <div className="emergency-call-btn__icon-wrap">
-                <Ambulance size={26} aria-hidden="true" />
-              </div>
-              <div className="emergency-call-btn__content">
-                <span className="emergency-call-btn__subtitle">{t.ambulanceSub}</span>
-                <strong className="emergency-call-btn__title">{t.ambulanceTitle}</strong>
-                <span className="emergency-call-btn__number">{t.ambulanceNumber}</span>
-              </div>
-            </a>
+            {[
+              primaryContact && {
+                id: 'emergency-call-contact-btn',
+                title: 'Call Primary Contact',
+                contact: primaryContact,
+                showPlain: showPlainPhone1,
+                togglePlain: () => setShowPlainPhone1((v) => !v),
+              },
+              secondaryContact && {
+                id: 'emergency-call-secondary-btn',
+                title: 'Call Backup Contact',
+                contact: secondaryContact,
+                showPlain: showPlainPhone2,
+                togglePlain: () => setShowPlainPhone2((v) => !v),
+              },
+            ]
+              .filter(Boolean)
+              .map((row, idx) => (
+                <a
+                  key={row.id}
+                  href={`tel:${row.contact.phone}`}
+                  id={row.id}
+                  aria-label={`Call emergency contact (${row.contact.relation}) at ${row.contact.phone}`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                    padding: '14px 4px',
+                    marginTop: idx === 0 ? '8px' : 0,
+                    borderTop: idx > 0 ? '1px solid #E2E8F0' : 'none',
+                    textDecoration: 'none',
+                    color: '#334155',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                    <div
+                      style={{
+                        width: '36px',
+                        height: '36px',
+                        borderRadius: '10px',
+                        backgroundColor: '#F1F5F9',
+                        color: '#334155',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Phone size={17} aria-hidden="true" />
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: '15px', color: '#334155', lineHeight: 1.25 }}>
+                        {row.title}
+                      </div>
+                      <div style={{ fontSize: '13px', color: '#334155', opacity: 0.8, marginTop: '2px' }}>
+                        {row.contact.relation}
+                        {row.contact.masked_name ? ` · ${row.contact.masked_name}` : ''}
+                        {' · '}
+                        {row.showPlain ? row.contact.phone : maskPhoneNumber(row.contact.phone)}
+                      </div>
+                    </div>
+                  </div>
 
-            {/* Feature 1: 1-Tap "Nearest Emergency Hospital" Navigator */}
-            <a
-              href={
-                gpsCoords
-                  ? `https://www.google.com/maps/search/hospital+emergency/@${gpsCoords.latitude},${gpsCoords.longitude},14z`
-                  : 'https://www.google.com/maps/search/hospital+emergency/'
-              }
-              target="_blank"
-              rel="noopener noreferrer"
-              className="emergency-call-btn emergency-call-btn--hospital"
-              id="emergency-navigate-hospital-btn"
-              style={{
-                backgroundColor: '#059669',
-                border: '2px solid #047857',
-                color: '#ffffff',
-              }}
-              aria-label={t.nearestHospitalTitle}
-            >
-              <div className="emergency-call-btn__icon-wrap" style={{ backgroundColor: 'rgba(255, 255, 255, 0.2)', color: '#ffffff' }}>
-                <MapPin size={24} aria-hidden="true" />
-              </div>
-              <div className="emergency-call-btn__content">
-                <span className="emergency-call-btn__subtitle" style={{ color: 'rgba(255, 255, 255, 0.9)' }}>
-                  {t.nearestHospitalSub}
-                </span>
-                <strong className="emergency-call-btn__title" style={{ color: '#ffffff' }}>
-                  {t.nearestHospitalTitle}
-                </strong>
-                <span className="emergency-call-btn__number" style={{ color: 'rgba(255, 255, 255, 0.9)' }}>
-                  {gpsCoords ? `${t.liveGpsReady} (${gpsCoords.latitude.toFixed(4)}, ${gpsCoords.longitude.toFixed(4)})` : t.openGoogleMaps}
-                </span>
-              </div>
-            </a>
-
-            {secondaryContact && (
-              <a
-                href={`tel:${secondaryContact.phone}`}
-                className="emergency-call-btn emergency-call-btn--contact"
-                id="emergency-call-secondary-btn"
-                style={{
-                  backgroundColor: 'var(--color-surface, #ffffff)',
-                  border: '2px solid var(--color-border, #cbd5e1)',
-                  color: 'var(--color-text, #0f172a)',
-                }}
-                aria-label={`Call emergency contact (${secondaryContact.relation}) at ${secondaryContact.phone}`}
-              >
-                <div className="emergency-call-btn__icon-wrap" style={{ backgroundColor: 'var(--color-bg-subtle, #f1f5f9)', color: 'var(--color-text-muted, #475569)' }}>
-                  <Phone size={24} aria-hidden="true" />
-                </div>
-                <div className="emergency-call-btn__content">
-                  <span className="emergency-call-btn__subtitle" style={{ color: 'var(--color-text-muted, #64748b)' }}>
-                    {t.secondaryContactSub}
-                  </span>
-                  <strong className="emergency-call-btn__title">
-                    {secondaryContact.relation}
-                    {secondaryContact.masked_name && (
-                      <span style={{ opacity: 0.85, fontWeight: 500, fontSize: '15px' }}>
-                        {' '}&bull; {secondaryContact.masked_name}
-                      </span>
-                    )}
-                  </strong>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span className="emergency-call-btn__number" style={{ color: 'var(--color-primary, #0284c7)' }}>
-                      {showPlainPhone2 ? secondaryContact.phone : maskPhoneNumber(secondaryContact.phone)}
-                    </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
                     <button
                       type="button"
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        setShowPlainPhone2(!showPlainPhone2);
+                        row.togglePlain();
                       }}
-                      title={showPlainPhone2 ? 'Hide digits' : 'Reveal full number'}
+                      title={row.showPlain ? 'Hide full number' : 'Show full number'}
+                      aria-label={row.showPlain ? 'Hide number' : 'Show full number'}
                       style={{
-                        background: 'transparent',
-                        border: '1px solid var(--color-border, #cbd5e1)',
-                        borderRadius: '4px',
+                        backgroundColor: '#F1F5F9',
+                        border: '1px solid #CBD5E1',
+                        borderRadius: '999px',
                         cursor: 'pointer',
-                        padding: '2px 6px',
+                        padding: '5px 10px',
                         display: 'inline-flex',
                         alignItems: 'center',
-                        color: 'var(--color-text-muted, #64748b)',
+                        gap: '4px',
+                        color: '#334155',
+                        fontSize: '12px',
+                        fontWeight: 600,
                       }}
-                      aria-label={showPlainPhone2 ? 'Hide digits' : 'Reveal full number'}
                     >
-                      {showPlainPhone2 ? <EyeOff size={14} /> : <Eye size={14} />}
+                      {row.showPlain ? <EyeOff size={13} /> : <Eye size={13} />}
+                      <span>{row.showPlain ? 'Hide' : 'Show No.'}</span>
                     </button>
+                    <span
+                      style={{
+                        backgroundColor: '#F1F5F9',
+                        border: '1px solid #CBD5E1',
+                        borderRadius: '999px',
+                        padding: '5px 12px',
+                        color: '#334155',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                      }}
+                    >
+                      Call
+                    </span>
                   </div>
+                </a>
+              ))}
+          </div>
+
+          {/* ─────────────────────────────────────────────────────────────
+              STEP 2: SHARE LOCATION
+             ───────────────────────────────────────────────────────────── */}
+          <div
+            className="emergency-location-dispatch-card"
+            style={{
+              backgroundColor: '#FFFFFF',
+              border: '1px solid #CBD5E1',
+              borderRadius: '14px',
+              padding: '16px',
+              textAlign: 'left',
+              boxShadow: '0 2px 6px rgba(15, 23, 42, 0.06)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+              <strong style={{ fontSize: '13px', letterSpacing: '0.5px', color: '#334155' }}>
+                SHARE LOCATION
+              </strong>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <span
+                  style={{
+                    backgroundColor: '#F1F5F9',
+                    color: '#334155',
+                    borderRadius: '999px',
+                    padding: '3px 9px',
+                    fontSize: '11.5px',
+                    fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                  }}
+                >
+                  {gpsCoords ? (
+                    <>
+                      <CheckCircle2 size={12} style={{ color: '#0284C7' }} aria-hidden="true" />
+                      <span>GPS Ready ({gpsCoords.latitude.toFixed(4)}, {gpsCoords.longitude.toFixed(4)})</span>
+                    </>
+                  ) : gpsLoading ? (
+                    <>
+                      <Clock size={12} style={{ color: '#0284C7' }} aria-hidden="true" />
+                      <span>Finding GPS...</span>
+                    </>
+                  ) : (
+                    <span>GPS Ready</span>
+                  )}
+                </span>
+                <MapPin size={17} style={{ color: '#0284C7' }} aria-hidden="true" />
+              </div>
+            </div>
+
+            <p style={{ fontSize: '13px', color: '#334155', opacity: 0.85, margin: '0 0 12px 0', lineHeight: 1.4 }}>
+              Share the patient&apos;s live location with{' '}
+              <strong>
+                {primaryContact ? `${primaryContact.relation}${primaryContact.masked_name ? ` · ${primaryContact.masked_name}` : ''}` : 'family'}
+              </strong>.
+            </p>
+
+            {primaryContact ? (
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                  <button
+                    type="button"
+                    onClick={() => handleShareGps('whatsapp')}
+                    style={{
+                      backgroundColor: '#F1F5F9',
+                      border: '1px solid #E2E8F0',
+                      borderRadius: '10px',
+                      padding: '12px 10px',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px',
+                      color: '#334155',
+                      fontWeight: 700,
+                      fontSize: '14px',
+                    }}
+                  >
+                    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#25D366"
+                        d="M12 2a9.9 9.9 0 0 0-8.5 15l-1.3 4.8 4.9-1.3A9.9 9.9 0 1 0 12 2z"
+                      />
+                      <path
+                        fill="#FFFFFF"
+                        d="M17.2 14.4c-.3-.1-1.6-.8-1.9-.9s-.4-.1-.6.1-.7.9-.8 1-.3.2-.6.1a7.6 7.6 0 0 1-2.2-1.4 8.3 8.3 0 0 1-1.5-1.9c-.2-.3 0-.4.1-.6l.4-.5.3-.5c.1-.2 0-.3 0-.5s-.6-1.5-.9-2c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.5.1-.8.4s-1 1-1 2.4 1 2.8 1.2 3a11.3 11.3 0 0 0 4.4 3.9c.6.3 1.1.4 1.5.5.6.2 1.2.2 1.6.1.5-.1 1.6-.7 1.8-1.3s.2-1.2.2-1.3-.3-.2-.6-.4z"
+                      />
+                    </svg>
+                    <span>WhatsApp</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleShareGps('sms')}
+                    style={{
+                      backgroundColor: '#F1F5F9',
+                      border: '1px solid #E2E8F0',
+                      borderRadius: '10px',
+                      padding: '12px 10px',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px',
+                      color: '#334155',
+                      fontWeight: 700,
+                      fontSize: '14px',
+                    }}
+                  >
+                    <Send size={18} style={{ color: '#0284C7' }} aria-hidden="true" />
+                    <span>SMS</span>
+                  </button>
                 </div>
-              </a>
+
+                {gpsCoords && (
+                  <a
+                    href={`https://maps.google.com/?q=${gpsCoords.latitude},${gpsCoords.longitude}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      marginTop: '10px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '8px',
+                      width: '100%',
+                      padding: '11px 14px',
+                      backgroundColor: '#FFFFFF',
+                      border: '1px solid #CBD5E1',
+                      borderRadius: '10px',
+                      textDecoration: 'none',
+                      color: '#334155',
+                      fontWeight: 700,
+                      fontSize: '14px',
+                    }}
+                  >
+                    <MapPin size={16} style={{ color: '#0284C7' }} aria-hidden="true" />
+                    <span>See Patient&apos;s Location</span>
+                  </a>
+                )}
+              </>
+            ) : (
+              <p style={{ fontSize: '12px', color: '#334155', opacity: 0.75, margin: 0 }}>
+                No emergency contact registered for this tag.
+              </p>
+            )}
+
+            {gpsSentNotice && (
+              <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#0284C7', fontWeight: 600 }}>
+                <CheckCircle2 size={14} aria-hidden="true" />
+                <span>{gpsSentNotice}</span>
+              </div>
+            )}
+
+            {gpsError && !gpsCoords && (
+              <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px', color: '#DC2626' }}>
+                <span>{gpsError}</span>
+                <button
+                  type="button"
+                  onClick={requestGps}
+                  style={{ background: 'none', border: 'none', textDecoration: 'underline', color: '#0284C7', cursor: 'pointer', fontWeight: 600, padding: 0 }}
+                >
+                  Retry GPS
+                </button>
+              </div>
             )}
           </div>
 
-          {/* Privacy Protection Banner */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '10px 14px', backgroundColor: 'var(--color-bg-subtle, #f8fafc)', borderRadius: '10px', border: '1px solid var(--color-border, #e2e8f0)', marginBottom: 'var(--space-4)', fontSize: '13px', color: 'var(--color-text-muted, #475569)' }}>
-            <Lock size={16} style={{ color: 'var(--color-primary, #0284c7)', flexShrink: 0 }} aria-hidden="true" />
-            <span><strong>Privacy-by-Design:</strong> Patient name, contact names, photo, DOB, address, ABHA ID, insurance, and full history are never public. Verified staff must sign in below.</span>
+        {/* ─────────────────────────────────────────────────────────────
+            STEP 3: FIND NEAREST HOSPITAL
+           ───────────────────────────────────────────────────────────── */}
+        <div
+          style={{
+            backgroundColor: '#FFFFFF',
+            border: '1px solid #CBD5E1',
+            borderRadius: '14px',
+            padding: '16px',
+            textAlign: 'left',
+            boxShadow: '0 2px 6px rgba(15, 23, 42, 0.06)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+            <strong style={{ fontSize: '13px', letterSpacing: '0.5px', color: '#334155' }}>
+              {t.nearestHospitalSub}
+            </strong>
+            <MapPin size={17} style={{ color: '#0284C7' }} aria-hidden="true" />
           </div>
-        </section>
+
+          <p style={{ fontSize: '13px', color: '#334155', opacity: 0.85, margin: '0 0 12px 0', lineHeight: 1.4 }}>
+            {gpsCoords ? `${t.liveGpsReady} (${gpsCoords.latitude.toFixed(4)}, ${gpsCoords.longitude.toFixed(4)})` : t.openGoogleMaps}
+          </p>
+
+          <a
+            href={
+              gpsCoords
+                ? `https://www.google.com/maps/search/hospital+emergency/@${gpsCoords.latitude},${gpsCoords.longitude},14z`
+                : 'https://www.google.com/maps/search/hospital+emergency/'
+            }
+            target="_blank"
+            rel="noopener noreferrer"
+            id="emergency-navigate-hospital-btn"
+            aria-label={t.nearestHospitalTitle}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '8px',
+              width: '100%',
+              padding: '12px 14px',
+              backgroundColor: '#F1F5F9',
+              border: '1px solid #CBD5E1',
+              borderRadius: '10px',
+              textDecoration: 'none',
+              color: '#334155',
+              fontWeight: 700,
+              fontSize: '14px',
+            }}
+          >
+            <MapPin size={17} style={{ color: '#0284C7' }} aria-hidden="true" />
+            <span>{t.nearestHospitalTitle}</span>
+          </a>
+        </div>
+
+        {/* Privacy Protection Banner */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '12px 14px', backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #CBD5E1', boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)', fontSize: '13px', color: '#334155' }}>
+          <Lock size={16} style={{ color: '#0284C7', flexShrink: 0 }} aria-hidden="true" />
+          <span><strong>Privacy-by-Design:</strong> Patient name, contact names, photo, DOB, address, ABHA ID, insurance, and full history are never public. Verified staff must sign in below.</span>
+        </div>
 
         {/* ─────────────────────────────────────────────────────────────
             SECTION 2: PROTECTED IDENTITY & ROLE-SCOPED CLINICAL/BILLING PORTAL

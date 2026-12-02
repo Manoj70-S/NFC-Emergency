@@ -272,6 +272,13 @@ class BiometricVisionAndPADTests(TestCase):
             self.assertTrue(ok_same)
             self.assertEqual(metrics["verification_status"], "passed")
 
+    def test_liveness_challenge_is_always_single_blink(self):
+        _, doc = make_doctor(username="face_blink_only_doc", is_verified=True)
+        for _ in range(5):
+            obj, _, prompt = DoctorFaceChallenge.issue_for_doctor(doc, purpose="verify")
+            self.assertEqual(obj.challenge_type, DoctorFaceChallenge.CHALLENGE_BLINK)
+            self.assertIn("blink once", prompt.lower())
+
 
 class DoctorFaceEndpointSecurityTests(TestCase):
     def setUp(self):

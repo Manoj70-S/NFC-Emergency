@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { apiRequest } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import PortalGuideStrip from '../components/ui/PortalGuideStrip';
 import { formatWorkflowStatus } from '../utils/statusLabels';
 import {
   Users,
@@ -48,6 +47,10 @@ export default function ReceptionistDashboard() {
   const [selectedAdmission, setSelectedAdmission] = useState(null);
   const [doctors, setDoctors] = useState([]);
   const [billingQueue, setBillingQueue] = useState([]);
+  const [pendingCheckups, setPendingCheckups] = useState([]);
+  const [fixedTariff, setFixedTariff] = useState({ doctor: [], medicines: [], xrays: [], default_medicine: [] });
+  const [showFixedTariff, setShowFixedTariff] = useState(false);
+  const [checkupForms, setCheckupForms] = useState({});
   const [editingBillId, setEditingBillId] = useState(null);
   const [editBillItems, setEditBillItems] = useState([]);
   const [rejectReasons, setRejectReasons] = useState({});
@@ -90,6 +93,8 @@ export default function ReceptionistDashboard() {
     policy_id: '',
     claimed_amount: '',
   });
+  const [insurancePlans, setInsurancePlans] = useState([]);
+  const [linkPolicyForm, setLinkPolicyForm] = useState({ plan_id: '', policy_number: '' });
 
   const [loading, setLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
@@ -99,9 +104,23 @@ export default function ReceptionistDashboard() {
   useEffect(() => {
     loadAdmissions();
     loadDoctors();
+    loadInsurancePlans();
+    loadPendingCheckups();
     loadBillingQueue();
     loadBeds();
     loadNotifications();
+
+    const refreshDesk = () => {
+      loadPendingCheckups();
+      loadBillingQueue();
+      loadNotifications();
+    };
+    const interval = setInterval(refreshDesk, 5000);
+    window.addEventListener('focus', refreshDesk);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', refreshDesk);
+    };
   }, []);
 
   const loadBeds = async () => {
@@ -137,6 +156,70 @@ export default function ReceptionistDashboard() {
       }
     } catch {
       // ignore initial queue fetch error
+    }
+  };
+
+  const loadPendingCheckups = async () => {
+    try {
+      const res = await apiRequest('/receptionist/checkups/pending/');
+      if (res.ok) {
+        const data = await res.json();
+        setPendingCheckups(data.pending_checkups || []);
+        if (data.tariff) setFixedTariff(data.tariff);
+      }
+    } catch {
+      // ignore pending checkups fetch error
+    }
+  };
+
+  const handleGenerateBillFromCheckup = async (pc) => {
+    const f = checkupForms[pc.visit_id] || {};
+    if (!f.identityConfirmed) {
+      setError('Confirm physical patient identity matches the patient on record before generating the bill.');
+      return;
+    }
+    setActionLoading(true);
+    setError(null);
+    try {
+      const res = await apiRequest(`/receptionist/checkups/${pc.visit_id}/generate-bill/`, {
+        method: 'POST',
+        body: JSON.stringify({
+          identity_confirmed: Boolean(f.identityConfirmed),
+          consultation_type: f.consultationType || pc.consultation_type || 'CONSULTATION',
+          extra_medicines: f.extraMedicines || [],
+          extra_xrays: f.extraXrays || [],
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        await Promise.all([loadPendingCheckups(), loadBillingQueue(), loadNotifications()]);
+        showSuccess(`Bill #${data.bill?.id} (₹${data.bill?.total_amount}) generated at fixed hospital rates and sent to patient for confirmation.`);
+      } else {
+        setError(data.detail || 'Could not generate bill from checkup.');
+      }
+    } catch {
+      setError('Network error generating bill.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleSendBillToPatient = async (billId) => {
+    setActionLoading(true);
+    setError(null);
+    try {
+      const res = await apiRequest(`/billing/${billId}/send-to-patient/`, { method: 'POST', body: '{}' });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        await Promise.all([loadBillingQueue(), loadNotifications()]);
+        showSuccess(`Bill #${billId} sent to patient for confirmation & insurance consent.`);
+      } else {
+        setError(data.detail || 'Could not send bill to patient.');
+      }
+    } catch {
+      setError('Network error sending bill to patient.');
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -436,6 +519,52 @@ export default function ReceptionistDashboard() {
     }
   };
 
+  const loadInsurancePlans = async () => {
+    try {
+      const res = await apiRequest('/receptionist/insurance-plans/');
+      if (res.ok) {
+        const data = await res.json();
+        setInsurancePlans(data);
+        if (data.length > 0) {
+          setLinkPolicyForm((prev) => (prev.plan_id ? prev : { ...prev, plan_id: String(data[0].id) }));
+        }
+      }
+    } catch {
+      // ignore plan load error
+    }
+  };
+
+  const handleLinkPolicyForAdmission = async () => {
+    if (!selectedAdmission?.patient || !linkPolicyForm.plan_id) {
+      setError('Select an insurance plan to attach.');
+      return;
+    }
+    setActionLoading(true);
+    setError(null);
+    try {
+      const res = await apiRequest(`/receptionist/patients/${selectedAdmission.patient}/policies/`, {
+        method: 'POST',
+        body: JSON.stringify({
+          plan_id: Number(linkPolicyForm.plan_id),
+          policy_number: linkPolicyForm.policy_number.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        await loadAdmissions();
+        setPreAuthForm((prev) => ({ ...prev, policy_id: String(data.id) }));
+        setLinkPolicyForm((prev) => ({ ...prev, policy_number: '' }));
+        showSuccess(`Attached ${data.company_name} Policy #${data.policy_number} to ${selectedAdmission.patient_name}.`);
+      } else {
+        setError(data.detail || 'Could not attach patient insurance policy.');
+      }
+    } catch {
+      setError('Network error attaching patient insurance policy.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const handleSearchPatients = async (e) => {
     if (e) e.preventDefault();
     if (!searchQuery.trim()) return;
@@ -503,13 +632,15 @@ export default function ReceptionistDashboard() {
     setActionLoading(true);
     setError(null);
     try {
+      const isNonPayable = billItemForm.category === 'NON_PAYABLE';
+      const apiCategory = isNonPayable ? 'OTHER' : billItemForm.category;
       const res = await apiRequest(`/receptionist/bills/${selectedAdmission.bill.id}/items/`, {
         method: 'POST',
         body: JSON.stringify({
           description: billItemForm.description,
-          category: billItemForm.category,
+          category: apiCategory,
           amount: billItemForm.amount,
-          is_covered: billItemForm.is_covered,
+          is_covered: isNonPayable ? false : billItemForm.is_covered,
         }),
       });
 
@@ -520,8 +651,8 @@ export default function ReceptionistDashboard() {
         setSelectedAdmission((prev) => ({ ...prev, bill: updatedBill }));
         loadAdmissions();
       } else {
-        const err = await res.json();
-        setError(err.amount || err.description || 'Failed to add charge to bill.');
+        const err = await res.json().catch(() => ({}));
+        setError(err.category?.[0] || err.amount?.[0] || err.description?.[0] || err.detail || 'Failed to add charge to bill.');
       }
     } catch {
       setError('Network error adding bill line item.');
@@ -646,6 +777,7 @@ export default function ReceptionistDashboard() {
               loading={loading}
               onClick={() => {
                 loadAdmissions();
+                loadPendingCheckups();
                 loadBillingQueue();
                 loadBeds();
                 loadNotifications();
@@ -655,15 +787,6 @@ export default function ReceptionistDashboard() {
             </Button>
           </div>
         </div>
-
-        <PortalGuideStrip
-          steps={[
-            { title: 'Verify Draft Bill', desc: 'Check doctor items & totals, or return with a reason.' },
-            { title: 'Assign Ward Bed', desc: 'Place admitted patients in free beds and release at discharge.' },
-            { title: 'Merge Discharge Bill', desc: 'Add ward/discharge items into one combined bill for patient.' },
-            { title: 'Send Consented Claim', desc: 'Submit to insurer only after patient confirms & clicks Yes.' },
-          ]}
-        />
 
         {showNotifs && (
           <Card style={{ marginBottom: '16px' }}>
@@ -717,6 +840,21 @@ export default function ReceptionistDashboard() {
             marginBottom: '16px',
           }}
         >
+          <button
+            type="button"
+            onClick={() => { setActiveTab('billing'); loadPendingCheckups(); }}
+            style={{
+              textAlign: 'left',
+              padding: '14px 16px',
+              borderRadius: '12px',
+              border: '1px solid var(--color-border)',
+              background: 'var(--color-bg-surface)',
+              cursor: 'pointer',
+            }}
+          >
+            <div style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>Checkups Ready to Bill</div>
+            <strong style={{ fontSize: '22px' }}>{pendingCheckups.length}</strong>
+          </button>
           <button
             type="button"
             onClick={() => { setActiveTab('billing'); setBillFilter('needs_check'); }}
@@ -793,12 +931,13 @@ export default function ReceptionistDashboard() {
             aria-selected={activeTab === 'billing'}
             onClick={() => {
               setActiveTab('billing');
+              loadPendingCheckups();
               loadBillingQueue();
             }}
             className={`dashboard-tab ${activeTab === 'billing' ? 'is-active' : ''}`}
           >
             <DollarSign size={16} aria-hidden="true" />
-            <span>Bill Verification &amp; Claims ({billingQueue.length})</span>
+            <span>Billing &amp; Insurance ({pendingCheckups.length + billingQueue.length})</span>
           </button>
           <button
             type="button"
@@ -1028,11 +1167,13 @@ export default function ReceptionistDashboard() {
                               value={billItemForm.category}
                               onChange={(e) => setBillItemForm({ ...billItemForm, category: e.target.value })}
                             >
-                              <option value="ROOM">Room & Bed Charges</option>
-                              <option value="ICU">ICU & Critical Care</option>
-                              <option value="PROCEDURE">Surgical & Operation Theatre</option>
-                              <option value="PHARMACY">Pharmacy & Medication</option>
-                              <option value="INVESTIGATION">Pathology & Radiology</option>
+                              <option value="ROOM">Room &amp; Bed Charges</option>
+                              <option value="ICU">ICU &amp; Critical Care</option>
+                              <option value="SURGERY">Surgical &amp; Operation Theatre</option>
+                              <option value="MEDICINE">Pharmacy &amp; Medication</option>
+                              <option value="XRAY">X-Ray &amp; Imaging</option>
+                              <option value="LAB">Pathology &amp; Lab Tests</option>
+                              <option value="CONSULTATION">Doctor Consultation</option>
                               <option value="NON_PAYABLE">Non-Payable Consumables</option>
                             </Input>
                             <Input
@@ -1076,11 +1217,11 @@ export default function ReceptionistDashboard() {
                             <StatusChip status={selectedAdmission.claim.status} size="md" />
                           </div>
                           <div className="preauth-status-card__details">
-                            <span>Carrier: <strong>{selectedAdmission.claim.insurance_company_name}</strong></span>
+                            <span>Carrier: <strong>{selectedAdmission.claim.company_name || selectedAdmission.claim.insurance_company_name || 'Insurer'}</strong></span>
                             <span>Claimed: <strong>₹{Number(selectedAdmission.claim.claimed_amount).toLocaleString()}</strong></span>
-                            {selectedAdmission.claim.calculated_payout && (
+                            {Number(selectedAdmission.claim.settlement_amount || 0) > 0 && (
                               <span>
-                                Approved Settlement: <strong>₹{Number(selectedAdmission.claim.calculated_payout.approved_payout || 0).toLocaleString()}</strong>
+                                Approved Settlement: <strong>₹{Number(selectedAdmission.claim.settlement_amount).toLocaleString()}</strong>
                               </span>
                             )}
                           </div>
@@ -1090,6 +1231,36 @@ export default function ReceptionistDashboard() {
                           <p className="preauth-form__desc">
                             Dispatch this admission ledger to the patient's active insurer for coverage adjudication and sub-limit calculation.
                           </p>
+
+                          {(!selectedAdmission.patient_policies || selectedAdmission.patient_policies.length === 0) && (
+                            <div style={{ padding: '12px', borderRadius: '8px', border: '1px dashed var(--color-border)', background: 'var(--color-bg-subtle)', marginBottom: '12px', display: 'grid', gap: '8px' }}>
+                              <strong style={{ fontSize: '13px' }}>No Active Policy Found for {selectedAdmission.patient_name} &mdash; Attach Insurance Policy</strong>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px', alignItems: 'end' }}>
+                                <Input
+                                  as="select"
+                                  label="Insurance Plan"
+                                  value={linkPolicyForm.plan_id}
+                                  onChange={(e) => setLinkPolicyForm((p) => ({ ...p, plan_id: e.target.value }))}
+                                >
+                                  <option value="">-- Select Plan --</option>
+                                  {insurancePlans.map((pl) => (
+                                    <option key={pl.id} value={pl.id}>
+                                      {pl.company_name} &bull; {pl.name} (Up to ₹{Number(pl.max_coverage_limit).toLocaleString()})
+                                    </option>
+                                  ))}
+                                </Input>
+                                <Input
+                                  label="Policy Number (Optional)"
+                                  placeholder="Auto-generated if blank"
+                                  value={linkPolicyForm.policy_number}
+                                  onChange={(e) => setLinkPolicyForm((p) => ({ ...p, policy_number: e.target.value }))}
+                                />
+                                <Button type="button" variant="outline" size="md" icon={Plus} loading={actionLoading} onClick={handleLinkPolicyForAdmission}>
+                                  Attach Policy
+                                </Button>
+                              </div>
+                            </div>
+                          )}
 
                           <div className="preauth-form__grid">
                             <Input
@@ -1102,7 +1273,7 @@ export default function ReceptionistDashboard() {
                               <option value="">-- Choose Patient Policy --</option>
                               {selectedAdmission.patient_policies?.map((pol) => (
                                 <option key={pol.id} value={pol.id}>
-                                  {pol.company_name} &bull; Policy #{pol.policy_number} (Coverage: ₹{Number(pol.sum_insured || 500000).toLocaleString()})
+                                  {pol.company_name} &bull; Policy #{pol.policy_number} (Coverage: ₹{Number(pol.max_coverage_limit || pol.sum_insured || 500000).toLocaleString()})
                                 </option>
                               ))}
                             </Input>
@@ -1209,7 +1380,7 @@ export default function ReceptionistDashboard() {
                             </div>
 
                             <p className="patient-search-card__token">
-                              NFC Token: <code>{p.tag_token?.slice(0, 14)}...</code>
+                              NFC ID: <code>{p.nfc_id || `${p.tag_token?.slice(0, 14)}...`}</code>
                             </p>
 
                             <div className="patient-search-card__action">
@@ -1231,7 +1402,7 @@ export default function ReceptionistDashboard() {
                       <CheckCircle2 size={20} className="text-success" aria-hidden="true" />
                       <div>
                         <strong>Ready to Admit: {selectedPatient.first_name} {selectedPatient.last_name || selectedPatient.username}</strong>
-                        <span>Blood: {selectedPatient.blood_group} &bull; Token: {selectedPatient.tag_token}</span>
+                        <span>Blood: {selectedPatient.blood_group} &bull; NFC ID: {selectedPatient.nfc_id || selectedPatient.tag_token}</span>
                       </div>
                     </div>
 
@@ -1292,13 +1463,277 @@ export default function ReceptionistDashboard() {
             </Card>
           </div>
         )}
-        {/* TAB 3: BILL VERIFICATION QUEUE, DISCHARGE MERGE & CLAIMS */}
+        {/* TAB 3: COMPLETED CHECKUPS (VERIFY & GENERATE BILL), FIXED PRICE LIST & CLAIMS QUEUE */}
         {activeTab === 'billing' && (
-          <Card>
-            <CardHeader>
-              <CardTitle as="h2" icon={DollarSign}>
-                Bill Verification &amp; Claims Queue ({billingQueue.length})
-              </CardTitle>
+          <div style={{ display: 'grid', gap: '16px' }}>
+            {billingQueue.some((b) => (b.status === 'DRAFT' ? 'draft' : b.status) === 'claim_pending' && Boolean(b.confirmed_at) && b.claim_consent?.agreed === true && !b.insurer_submission) && (
+              <Card style={{ border: '2px solid var(--color-primary)', background: 'var(--color-primary-tint, #eff6ff)' }}>
+                <CardHeader>
+                  <CardTitle as="h2" icon={Send}>
+                    Ready to Send to Insurance Company ({billingQueue.filter((b) => (b.status === 'DRAFT' ? 'draft' : b.status) === 'claim_pending' && Boolean(b.confirmed_at) && b.claim_consent?.agreed === true && !b.insurer_submission).length})
+                  </CardTitle>
+                  <CardSubtitle>
+                    These patients confirmed their bill and selected Yes for Insurance Claim Consent. Click below to forward each claim to the Insurer Portal.
+                  </CardSubtitle>
+                </CardHeader>
+                <CardContent style={{ display: 'grid', gap: '10px' }}>
+                  {billingQueue
+                    .filter((b) => (b.status === 'DRAFT' ? 'draft' : b.status) === 'claim_pending' && Boolean(b.confirmed_at) && b.claim_consent?.agreed === true && !b.insurer_submission)
+                    .map((readyBill) => (
+                      <div key={readyBill.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', padding: '12px', borderRadius: '10px', border: '1px solid var(--color-border)', background: 'var(--color-bg-surface, #fff)' }}>
+                        <div>
+                          <strong>Bill #{readyBill.id} &bull; {readyBill.patient_name} &bull; ₹{Number(readyBill.total_amount).toLocaleString()}</strong>
+                          <div style={{ fontSize: '12.5px', color: 'var(--color-text-muted)' }}>
+                            {readyBill.diagnosis} &bull; Patient Confirmed &amp; Consent: Yes
+                          </div>
+                        </div>
+                        <Button size="md" variant="primary" icon={Send} loading={actionLoading} onClick={() => handleSendClaimToInsurer(readyBill.id)}>
+                          Send to Insurance Company
+                        </Button>
+                      </div>
+                    ))}
+                </CardContent>
+              </Card>
+            )}
+            <Card>
+              <CardHeader style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px' }}>
+                <div>
+                  <CardTitle as="h2" icon={ShieldCheck}>
+                    Completed Checkups &mdash; Patient Verification &amp; Generate Bill ({pendingCheckups.length})
+                  </CardTitle>
+                  <CardSubtitle>
+                    Doctor checkups arrive here automatically. Verify physical patient identity and generate fixed-price bills for Doctor, Medicines, and X-Rays.
+                  </CardSubtitle>
+                </div>
+                <Button size="sm" variant="outline" onClick={() => setShowFixedTariff((v) => !v)}>
+                  {showFixedTariff ? 'Hide Fixed Price Schedule' : 'View Fixed Price Schedule (Doctor / Medicine / X-Ray)'}
+                </Button>
+              </CardHeader>
+              <CardContent>
+                {showFixedTariff && (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', marginBottom: '16px', padding: '12px', borderRadius: '10px', border: '1px solid var(--color-border)', background: 'var(--color-bg-subtle)' }}>
+                    <div>
+                      <strong style={{ display: 'block', fontSize: '13px', marginBottom: '6px' }}>Doctor Consultation Fees (Fixed)</strong>
+                      {(fixedTariff.doctor || []).map((d) => (
+                        <div key={d.code} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', padding: '2px 0' }}>
+                          <span>{d.label}</span>
+                          <strong>₹{Number(d.amount).toLocaleString()}</strong>
+                        </div>
+                      ))}
+                    </div>
+                    <div>
+                      <strong style={{ display: 'block', fontSize: '13px', marginBottom: '6px' }}>Medicine Prices (Fixed)</strong>
+                      {(fixedTariff.medicines || []).map((m) => (
+                        <div key={m.code} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', padding: '2px 0' }}>
+                          <span>{m.label}</span>
+                          <strong>₹{Number(m.amount).toLocaleString()}</strong>
+                        </div>
+                      ))}
+                      {(fixedTariff.default_medicine || []).map((m) => (
+                        <div key={m.code} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', padding: '2px 0', color: 'var(--color-text-muted)' }}>
+                          <span>Other Prescribed Medicine</span>
+                          <strong>₹{Number(m.amount).toLocaleString()}</strong>
+                        </div>
+                      ))}
+                    </div>
+                    <div>
+                      <strong style={{ display: 'block', fontSize: '13px', marginBottom: '6px' }}>X-Rays &amp; Scans (Fixed)</strong>
+                      {(fixedTariff.xrays || []).map((x) => (
+                        <div key={x.code} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', padding: '2px 0' }}>
+                          <span>{x.label}</span>
+                          <strong>₹{Number(x.amount).toLocaleString()}</strong>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {pendingCheckups.length === 0 ? (
+                  <p style={{ margin: 0, fontSize: '13px', color: 'var(--color-text-muted)' }}>
+                    No completed doctor checkups waiting for bill generation.
+                  </p>
+                ) : (
+                  <div style={{ display: 'grid', gap: '14px' }}>
+                    {pendingCheckups.map((pc) => {
+                      const cf = checkupForms[pc.visit_id] || {
+                        identityConfirmed: false,
+                        consultationType: pc.consultation_type || 'CONSULTATION',
+                        extraMedicines: [],
+                        extraXrays: [],
+                        pickedMedicine: '',
+                        pickedXray: '',
+                      };
+                      const updateCf = (patch) => setCheckupForms((prev) => ({
+                        ...prev,
+                        [pc.visit_id]: { ...cf, ...patch },
+                      }));
+                      const selectedDocTariff = (fixedTariff.doctor || []).find((d) => d.code === (cf.consultationType || 'CONSULTATION'));
+                      const extraMedObjs = (cf.extraMedicines || []).map((label) => (fixedTariff.medicines || []).find((m) => m.label === label)).filter(Boolean);
+                      const extraXrayObjs = (cf.extraXrays || []).map((label) => (fixedTariff.xrays || []).find((x) => x.label === label)).filter(Boolean);
+                      const baseDoctorAmount = Number(pc.fixed_items_preview?.[0]?.amount || 500);
+                      const adjustedDoctorAmount = selectedDocTariff ? Number(selectedDocTariff.amount) : baseDoctorAmount;
+                      const previewSum = Number(pc.preview_total || 0)
+                        - baseDoctorAmount
+                        + adjustedDoctorAmount
+                        + extraMedObjs.reduce((s, m) => s + Number(m.amount), 0)
+                        + extraXrayObjs.reduce((s, x) => s + Number(x.amount), 0);
+
+                      return (
+                        <div key={pc.visit_id} style={{ padding: '16px', borderRadius: '12px', border: '1px solid var(--color-border)', background: 'var(--color-bg-subtle)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+                            <div>
+                              <strong style={{ fontSize: '16px' }}>{pc.patient_name}</strong>
+                              <div style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
+                                Checkup #{pc.visit_id} &bull; NFC: {pc.nfc_id || 'N/A'} &bull; {pc.doctor_name} &bull; {new Date(pc.visit_date).toLocaleDateString()}
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                              <Badge variant={pc.blood_group_mismatch ? 'emergency' : 'success'} size="sm">
+                                {pc.blood_group_mismatch ? 'Blood Mismatch (Blocked)' : `Record: ${pc.blood_group_status}`}
+                              </Badge>
+                              <Badge variant="primary" size="sm">Fixed Total: ₹{previewSum.toLocaleString()}</Badge>
+                            </div>
+                          </div>
+
+                          <div style={{ fontSize: '13px', marginBottom: '10px', display: 'grid', gap: '4px' }}>
+                            <div><strong>Diagnosis:</strong> {pc.diagnosis}</div>
+                            <div><strong>Treatment:</strong> {pc.treatment || 'Standard clinical care'}</div>
+                          </div>
+
+                          <label style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--color-border)', background: 'var(--color-bg-surface, #fff)', marginBottom: '12px', cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(cf.identityConfirmed)}
+                              onChange={(e) => updateCf({ identityConfirmed: e.target.checked })}
+                            />
+                            <span style={{ fontSize: '13px' }}>
+                              <strong>Identity Check:</strong> Physical patient in front of me matches <strong>{pc.patient_name}</strong> on record.
+                            </span>
+                          </label>
+
+                          <div className="table-responsive" style={{ marginBottom: '10px' }}>
+                            <table className="clinical-table">
+                              <thead>
+                                <tr>
+                                  <th>Category</th>
+                                  <th>Fixed Tariff Item</th>
+                                  <th style={{ textAlign: 'right' }}>Fixed Price</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {pc.fixed_items_preview.map((it, idx) => (
+                                  <tr key={idx}>
+                                    <td><Badge variant="neutral" size="sm">{it.category}</Badge></td>
+                                    <td>{idx === 0 && selectedDocTariff ? `${selectedDocTariff.label} (${pc.doctor_name})` : it.description}</td>
+                                    <td style={{ textAlign: 'right' }}>₹{(idx === 0 ? adjustedDoctorAmount : Number(it.amount)).toLocaleString()}</td>
+                                  </tr>
+                                ))}
+                                {extraMedObjs.map((m, i) => (
+                                  <tr key={`xm-${i}`}>
+                                    <td><Badge variant="neutral" size="sm">MEDICINE</Badge></td>
+                                    <td>Medicine: {m.label}</td>
+                                    <td style={{ textAlign: 'right' }}>₹{Number(m.amount).toLocaleString()}</td>
+                                  </tr>
+                                ))}
+                                {extraXrayObjs.map((x, i) => (
+                                  <tr key={`xx-${i}`}>
+                                    <td><Badge variant="neutral" size="sm">{x.category}</Badge></td>
+                                    <td>Imaging / Test: {x.label}</td>
+                                    <td style={{ textAlign: 'right' }}>₹{Number(x.amount).toLocaleString()}</td>
+                                  </tr>
+                                ))}
+                                <tr>
+                                  <td colSpan={2}><strong>Fixed Total</strong></td>
+                                  <td style={{ textAlign: 'right' }}><strong>₹{previewSum.toLocaleString()}</strong></td>
+                                </tr>
+                              </tbody>
+                            </table>
+                          </div>
+
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px', alignItems: 'end', marginBottom: '12px' }}>
+                            <Input
+                              as="select"
+                              label="Doctor Fee (Fixed)"
+                              value={cf.consultationType || 'CONSULTATION'}
+                              onChange={(e) => updateCf({ consultationType: e.target.value })}
+                            >
+                              {(fixedTariff.doctor || []).map((d) => (
+                                <option key={d.code} value={d.code}>{d.label} (₹{Number(d.amount).toLocaleString()})</option>
+                              ))}
+                            </Input>
+                            <div style={{ display: 'flex', gap: '6px', alignItems: 'end' }}>
+                              <Input
+                                as="select"
+                                label="Add Fixed Medicine"
+                                value={cf.pickedMedicine || ''}
+                                onChange={(e) => updateCf({ pickedMedicine: e.target.value })}
+                              >
+                                <option value="">-- Select medicine --</option>
+                                {(fixedTariff.medicines || []).map((m) => (
+                                  <option key={m.code} value={m.label}>{m.label} (₹{Number(m.amount).toLocaleString()})</option>
+                                ))}
+                              </Input>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                type="button"
+                                onClick={() => {
+                                  if (!cf.pickedMedicine) return;
+                                  updateCf({ extraMedicines: [...(cf.extraMedicines || []), cf.pickedMedicine], pickedMedicine: '' });
+                                }}
+                              >
+                                + Med
+                              </Button>
+                            </div>
+                            <div style={{ display: 'flex', gap: '6px', alignItems: 'end' }}>
+                              <Input
+                                as="select"
+                                label="Add Fixed X-Ray / Scan"
+                                value={cf.pickedXray || ''}
+                                onChange={(e) => updateCf({ pickedXray: e.target.value })}
+                              >
+                                <option value="">-- Select X-Ray --</option>
+                                {(fixedTariff.xrays || []).map((x) => (
+                                  <option key={x.code} value={x.label}>{x.label} (₹{Number(x.amount).toLocaleString()})</option>
+                                ))}
+                              </Input>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                type="button"
+                                onClick={() => {
+                                  if (!cf.pickedXray || (cf.extraXrays || []).includes(cf.pickedXray)) return;
+                                  updateCf({ extraXrays: [...(cf.extraXrays || []), cf.pickedXray], pickedXray: '' });
+                                }}
+                              >
+                                + X-Ray
+                              </Button>
+                            </div>
+                          </div>
+
+                          <Button
+                            size="md"
+                            variant="primary"
+                            icon={FileText}
+                            loading={actionLoading}
+                            disabled={pc.blood_group_mismatch}
+                            onClick={() => handleGenerateBillFromCheckup(pc)}
+                          >
+                            Generate Bill (₹{previewSum.toLocaleString()})
+                          </Button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle as="h2" icon={DollarSign}>
+                  Bill Verification &amp; Claims Queue ({billingQueue.length})
+                </CardTitle>
               <CardSubtitle>
                 Shows only patient name, visit date, diagnosis, treatment, and itemized charges (no photo or clinical history). Claims require patient confirmation and Consent=Yes.
               </CardSubtitle>
@@ -1485,6 +1920,11 @@ export default function ReceptionistDashboard() {
                               Verify Bill
                             </Button>
                           )}
+                          {(normStatus === 'draft' || normStatus === 'verified') && (
+                            <Button size="sm" variant="primary" icon={Send} loading={actionLoading} onClick={() => handleSendBillToPatient(qb.id)}>
+                              Send to Patient
+                            </Button>
+                          )}
                           {isEditable && !isEditing && (
                             <Button
                               size="sm"
@@ -1557,14 +1997,25 @@ export default function ReceptionistDashboard() {
                           </div>
                         )}
 
-                        {/* Step 7: Send Claim (Only after Patient Confirmation + Consent=Yes) */}
-                        {canSendClaim && (
+                        {/* Step 7: Send to Insurance Company (After Patient Confirmation + Consent=Yes) */}
+                        {canSendClaim ? (
                           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', marginTop: '4px' }}>
                             <Button size="sm" variant="primary" icon={Send} loading={actionLoading} onClick={() => handleSendClaimToInsurer(qb.id)}>
-                              Send Confirmed Claim to Insurer
+                              Send to Insurance Company
                             </Button>
                             <span style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
-                              Routes to Simulated Insurer Queue for Step 1 AI &amp; Step 2 review.
+                              Routes to Insurer Claims Queue for Step 1 AI &amp; Step 2 review.
+                            </span>
+                          </div>
+                        ) : (normStatus === 'awaiting_patient' || normStatus === 'confirmed') && !sub && (
+                          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', marginTop: '4px' }}>
+                            <Button size="sm" variant="outline" icon={Send} disabled>
+                              Send to Insurance Company
+                            </Button>
+                            <span style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
+                              {normStatus === 'awaiting_patient'
+                                ? 'Waiting for patient to confirm bill and answer insurance claim consent in Patient Portal.'
+                                : 'Waiting for patient to select Yes on Insurance Claim Consent in Patient Portal.'}
                             </span>
                           </div>
                         )}
@@ -1586,6 +2037,7 @@ export default function ReceptionistDashboard() {
               )}
             </CardContent>
           </Card>
+          </div>
         )}
 
         {/* TAB 4: BED MANAGEMENT GRID */}

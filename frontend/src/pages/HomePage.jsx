@@ -24,7 +24,7 @@ export default function HomePage() {
     doctor: { path: '/doctor', label: 'Open Doctor Portal' },
     receptionist: { path: '/receptionist', label: 'Open Hospital Reception & Billing' },
     claims_officer: { path: '/claims', label: 'Open Claims Adjudication Desk' },
-    insurer_reviewer: { path: '/insurer', label: 'Open Insurer Demo Review' },
+    insurer_reviewer: { path: '/insurer', label: 'Open Insurer Claims Portal' },
   }[user?.role] || { path: '/login', label: 'Sign In to Portal' };
 
   return (

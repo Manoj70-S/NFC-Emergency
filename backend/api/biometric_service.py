@@ -24,6 +24,7 @@ import hashlib
 import io
 import logging
 import os
+import sys
 import threading
 from dataclasses import dataclass
 from typing import Any
@@ -54,6 +55,27 @@ _cascade_instance = None
 _landmarker_instance = None
 _fasnet_instance = None
 _arcface_ready = False
+_warmup_started = False
+
+
+def trigger_background_warmup() -> None:
+    """Pre-load Haar, MediaPipe, MiniFASNet, and ArcFace off the request path once per worker."""
+    global _warmup_started
+    if _warmup_started or "test" in sys.argv:
+        return
+    with _lock:
+        if _warmup_started:
+            return
+        _warmup_started = True
+
+    def _warm():
+        for fn in (_get_haar_cascade, _get_mediapipe_landmarker, _get_fasnet, _ensure_arcface):
+            try:
+                fn()
+            except Exception:
+                pass
+
+    threading.Thread(target=_warm, daemon=True, name="biometric-warmup").start()
 
 
 @dataclass
@@ -413,8 +435,9 @@ def evaluate_pad_and_liveness(
     grays = [np.array(Image.fromarray(a.rgb).convert("L").resize((64, 64)), dtype=np.float32) for a in analyses]
     diffs = [float(np.mean(np.abs(grays[i + 1] - grays[i]))) for i in range(len(grays) - 1)]
     mean_motion = float(np.mean(diffs)) if diffs else 0.0
+    max_motion = float(max(diffs)) if diffs else 0.0
     motion_thresh = getattr(settings, "FACE_LIVENESS_PIXEL_DIFF_THRESHOLD", 0.4)
-    if min(diffs) < 0.05 or mean_motion < motion_thresh:
+    if max_motion < 0.15 or mean_motion < motion_thresh:
         return (
             False,
             "spoof_suspected: Static image or frozen video stream detected. Move slightly or blink naturally.",
@@ -440,7 +463,7 @@ def evaluate_pad_and_liveness(
     # 4. MiniFASNet Presentation Attack Detection (evaluated on first & last valid frame)
     pad_min = getattr(settings, "FACE_PAD_MIN_SCORE", 0.55)
     fasnet = _get_fasnet()
-    sample_indices = sorted({0, len(analyses) // 2, len(analyses) - 1})
+    sample_indices = sorted({0, len(analyses) - 1})
     pad_scores = []
     pad_flags = []
     for idx in sample_indices:
@@ -531,7 +554,7 @@ def evaluate_pad_and_liveness(
         has_3d_motion = yaw_delta >= 1.5 or nose_parallax >= 0.010
 
         if ch == "blink":
-            if not has_blink and not has_3d_motion:
+            if not has_blink:
                 return (
                     False,
                     "liveness_failed: Natural eye blink challenge was not detected. Blink once clearly during capture.",
@@ -545,10 +568,10 @@ def evaluate_pad_and_liveness(
                     {"liveness_status": "failed", "pad_score": round(mean_pad_score, 4)},
                 )
 
-        if require_multi_angle and not has_blink and not has_3d_motion:
+        if require_multi_angle and not has_blink:
             return (
                 False,
-                "incomplete_enrollment: Subtle natural movement or blink is required during capture.",
+                "incomplete_enrollment: Natural eye blink is required during capture.",
                 {"liveness_status": "failed", "pad_score": round(mean_pad_score, 4)},
             )
 
@@ -737,15 +760,24 @@ def verify_1to1_face(
 
     step = max(1, len(analyses) // 3)
     sampled = analyses[::step][:3]
+    sim_threshold = getattr(settings, "FACE_ARC_SIMILARITY_THRESHOLD", 0.38)
     similarities = []
-    for fa in sampled:
+    # Check 2 spaced frames first; skip the 3rd ArcFace pass unless tie-breaker is needed
+    for fa in sampled[:2]:
         try:
             cand = extract_arcface_embedding_from_frame(fa)
             similarities.append(float(np.dot(stored_vec, cand)))
         except ValueError as exc:
             return False, str(exc), {**live_metrics, "verification_status": "failed"}
 
-    sim_threshold = getattr(settings, "FACE_ARC_SIMILARITY_THRESHOLD", 0.38)
+    passing_first_two = sum(1 for s in similarities if s >= sim_threshold)
+    if len(sampled) >= 3 and passing_first_two == 1:
+        try:
+            cand = extract_arcface_embedding_from_frame(sampled[2])
+            similarities.append(float(np.dot(stored_vec, cand)))
+        except ValueError as exc:
+            return False, str(exc), {**live_metrics, "verification_status": "failed"}
+
     median_sim = float(np.median(similarities))
     best_sim = float(max(similarities))
     passing_frames = sum(1 for s in similarities if s >= sim_threshold)

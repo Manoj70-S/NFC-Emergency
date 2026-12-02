@@ -38,7 +38,6 @@ import {
 } from 'lucide-react';
 
 import Button from '../components/ui/Button';
-import PortalGuideStrip from '../components/ui/PortalGuideStrip';
 import { formatWorkflowStatus, formatOriginLabel } from '../utils/statusLabels';
 import { Card, CardHeader, CardTitle, CardSubtitle, CardContent } from '../components/ui/Card';
 import Badge from '../components/ui/Badge';
@@ -92,6 +91,7 @@ export default function PatientDashboard() {
   const [regenLoading, setRegenLoading] = useState(false);
   const [lostLoading, setLostLoading] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedNfcId, setCopiedNfcId] = useState(false);
   const [message, setMessage] = useState(null);
   const [error, setError] = useState(null);
 
@@ -103,6 +103,8 @@ export default function PatientDashboard() {
 
   // Privacy settings, Scan alerts, Access History & AI health summary
   const [scanAlerts, setScanAlerts] = useState([]);
+  const [scanFromDate, setScanFromDate] = useState('');
+  const [scanToDate, setScanToDate] = useState('');
   const [accessLogs, setAccessLogs] = useState([]);
   const [documents, setDocuments] = useState([]);
   const [docFile, setDocFile] = useState(null);
@@ -896,6 +898,14 @@ export default function PatientDashboard() {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const copyNfcId = () => {
+    const val = dashboard?.healthtag?.nfc_id || profile?.nfc_id;
+    if (!val) return;
+    navigator.clipboard.writeText(val);
+    setCopiedNfcId(true);
+    setTimeout(() => setCopiedNfcId(false), 2000);
+  };
+
   if (loading) {
     return (
       <main className="dashboard-page" role="main">
@@ -955,15 +965,19 @@ export default function PatientDashboard() {
     });
   }
 
+  const filteredScanAlerts = scanAlerts.filter((alt) => {
+    const ts = new Date(alt.timestamp || alt.scanned_at).getTime();
+    if (Number.isNaN(ts)) return true;
+    if (scanFromDate && ts < new Date(`${scanFromDate}T00:00:00`).getTime()) return false;
+    if (scanToDate && ts > new Date(`${scanToDate}T23:59:59.999`).getTime()) return false;
+    return true;
+  });
+
   const portalTabs = [
-    { id: 'health', label: 'Health & Verification', icon: Heart, badge: dashboard?.pending_changes?.length || 0 },
-    { id: 'visits', label: `Clinical Visits (${dashboard?.clinical_visits?.length || 0})`, icon: Activity },
-    { id: 'healthtag', label: 'HealthTag & NFC', icon: CreditCard },
-    { id: 'privacy', label: 'Privacy & Preview', icon: Eye },
-    { id: 'access', label: `Who Accessed (${dashboard?.access_history?.length || 0})`, icon: ShieldCheck },
+    { id: 'health', label: 'Health & Records', icon: Heart, badge: dashboard?.pending_changes?.length || 0 },
+    { id: 'nfc', label: 'NFC & Privacy', icon: CreditCard },
     { id: 'profile', label: 'Profile & Contacts', icon: User },
-    { id: 'reports', label: `Medical Reports (${documents.length})`, icon: FileText },
-    { id: 'claims', label: `Admissions & Claims (${admissions.length + meBills.length})`, icon: Building2 },
+    { id: 'claims', label: `Bills & Claims (${admissions.length + meBills.length})`, icon: Building2 },
   ];
 
   return (
@@ -1006,16 +1020,8 @@ export default function PatientDashboard() {
           </div>
         </div>
 
-        <PortalGuideStrip
-          steps={[
-            { title: 'Verify Health Profile', desc: 'Upload lab reports so blood group & allergies are verified.' },
-            { title: 'Confirm Hospital Bills', desc: 'Review doctor + ward charges before anything goes to insurance.' },
-            { title: 'Control Your Privacy', desc: 'See who viewed your chart and choose Yes/No for insurance claims.' },
-          ]}
-        />
-
         {/* Feature Switcher Options below Patient Medical ID Portal */}
-        <div className="dashboard-tabs" role="tablist" aria-label="Patient Portal Features" style={{ flexWrap: 'wrap' }}>
+        <div className="dashboard-tabs dashboard-tabs--compact" role="tablist" aria-label="Patient Portal Features">
           {portalTabs.map((tab) => {
             const TabIcon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -1027,7 +1033,6 @@ export default function PatientDashboard() {
                 aria-selected={isActive}
                 onClick={() => setActiveTab(tab.id)}
                 className={`dashboard-tab ${isActive ? 'is-active' : ''}`}
-                style={{ padding: '10px 12px' }}
               >
                 <TabIcon size={15} aria-hidden="true" />
                 <span>{tab.label}</span>
@@ -1091,8 +1096,25 @@ export default function PatientDashboard() {
                     Verified Patient Account
                   </span>
                   <h2 style={{ margin: '2px 0 4px', fontSize: '1.45rem' }}>{dashboard.name}</h2>
-                  <div style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
-                    Unique NFC ID: <code>{dashboard.healthtag?.tag_token}</code>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '12px', color: 'var(--color-text-muted)' }}>
+                    <span>
+                      NFC ID:{' '}
+                      <code style={{ fontWeight: 700, color: 'var(--color-text-primary)', fontSize: '13px' }}>
+                        {dashboard.healthtag?.nfc_id || profile?.nfc_id || '...'}
+                      </code>
+                    </span>
+                    {(dashboard.healthtag?.nfc_id || profile?.nfc_id) && (
+                      <button
+                        type="button"
+                        onClick={copyNfcId}
+                        className="ui-btn ui-btn--outline ui-btn--sm"
+                        style={{ padding: '2px 8px', minHeight: '24px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                        aria-label="Copy NFC ID"
+                      >
+                        {copiedNfcId ? <Check size={12} /> : <Copy size={12} />}
+                        <span>{copiedNfcId ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
                 <Badge variant={dashboard.healthtag?.status === 'active' ? 'success' : 'emergency'}>
@@ -1108,9 +1130,6 @@ export default function PatientDashboard() {
                   <CardTitle as="h2" icon={Heart}>
                     Basic Health Details &amp; Document Verification
                   </CardTitle>
-                  <CardSubtitle>
-                    Each field tracks its verification status (self-reported, document-verified, or needs review) and date.
-                  </CardSubtitle>
                 </div>
                 <Badge variant={dashboard.nim?.configured ? 'success' : 'warning'} size="sm">
                   {dashboard.nim?.configured
@@ -1401,7 +1420,7 @@ export default function PatientDashboard() {
         )}
 
         {/* Section 3: Recent Clinical Visits (Timeline, newest first) */}
-        {activeTab === 'visits' && dashboard && (
+        {activeTab === 'health' && dashboard && (
             <Card style={{ marginBottom: '24px' }}>
               <CardHeader>
                 <CardTitle as="h2" icon={Activity}>
@@ -1456,79 +1475,10 @@ export default function PatientDashboard() {
             </Card>
         )}
 
-        {/* Section 4: HealthTag Digital Card */}
-        {activeTab === 'healthtag' && dashboard && (
-            <Card style={{ marginBottom: '20px' }}>
-              <CardHeader>
-                <CardTitle as="h2" icon={CreditCard}>
-                  HealthTag Digital Card
-                </CardTitle>
-                <CardSubtitle>
-                  Your NFC tag holds only a random token link. Revoke immediately if lost or stolen.
-                </CardSubtitle>
-              </CardHeader>
-              <CardContent style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                    <strong>Status:</strong>
-                    <Badge variant={dashboard.healthtag?.status === 'active' ? 'success' : 'emergency'}>
-                      {dashboard.healthtag?.status || 'active'}
-                    </Badge>
-                  </div>
-                  <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', wordBreak: 'break-all' }}>
-                    Token: <code>{dashboard.healthtag?.tag_token}</code>
-                  </div>
-                </div>
-                <Button
-                  variant="danger"
-                  size="sm"
-                  loading={lostLoading}
-                  onClick={handleReportLostTag}
-                  icon={RefreshCw}
-                >
-                  Revoke Tag &amp; Issue New One
-                </Button>
-              </CardContent>
-            </Card>
-        )}
-
-        {/* Section 5: Who Accessed My Data (Role + Purpose + Timestamp, NO staff names) */}
-        {activeTab === 'access' && dashboard && (
-            <Card style={{ marginBottom: '20px' }}>
-              <CardHeader>
-                <CardTitle as="h2" icon={ShieldCheck}>
-                  Who Accessed My Data ({dashboard.access_history?.length || 0})
-                </CardTitle>
-                <CardSubtitle>
-                  Newest first — displays accessing role, purpose, and timestamp without staff names.
-                </CardSubtitle>
-              </CardHeader>
-              <CardContent>
-                {(!dashboard.access_history || dashboard.access_history.length === 0) ? (
-                  <p style={{ margin: 0, fontSize: '13px', color: 'var(--color-text-muted)' }}>No access events logged yet.</p>
-                ) : (
-                  <div style={{ display: 'grid', gap: '8px' }}>
-                    {dashboard.access_history.slice(0, 15).map((item) => (
-                      <div key={item.id} style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', fontSize: '13px' }}>
-                        <div>
-                          <Badge variant="neutral" size="sm" style={{ marginRight: '8px' }}>{item.role}</Badge>
-                          <span>{item.purpose}</span>
-                        </div>
-                        <span style={{ color: 'var(--color-text-muted)', fontSize: '12px' }}>
-                          {new Date(item.timestamp).toLocaleString()}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-        )}
-
         {/* ─────────────────────────────────────────────────────────────
             NFC HARDWARE TOKEN MANAGEMENT
            ───────────────────────────────────────────────────────────── */}
-        {activeTab === 'healthtag' && (
+        {activeTab === 'nfc' && (
         <Card className="nfc-management-card">
           <CardHeader>
             <CardTitle as="h2" icon={Activity}>
@@ -1559,6 +1509,22 @@ export default function PatientDashboard() {
                   >
                     {copied ? 'Copied' : 'Copy'}
                   </Button>
+                </div>
+
+                <div className="emergency-token-badge-row" style={{ marginTop: 'var(--space-2)', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <span className="emergency-token-label">Patient NFC ID:</span>
+                  <code className="emergency-token-code">{profile?.nfc_id || dashboard?.healthtag?.nfc_id || '...'}</code>
+                  {(profile?.nfc_id || dashboard?.healthtag?.nfc_id) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      icon={copiedNfcId ? Check : Copy}
+                      onClick={copyNfcId}
+                    >
+                      {copiedNfcId ? 'Copied' : 'Copy NFC ID'}
+                    </Button>
+                  )}
                 </div>
 
                 <div className="emergency-token-badge-row" style={{ marginTop: 'var(--space-2)' }}>
@@ -1600,7 +1566,7 @@ export default function PatientDashboard() {
         {/* ─────────────────────────────────────────────────────────────
             PUBLIC EMERGENCY CARD PRIVACY TOGGLES + LIVE PREVIEW
            ───────────────────────────────────────────────────────────── */}
-        {activeTab === 'privacy' && (
+        {activeTab === 'nfc' && (
         <Card className="privacy-controls-card">
           <CardHeader>
             <CardTitle as="h2" icon={Eye}>
@@ -1737,7 +1703,7 @@ export default function PatientDashboard() {
                   <span style={{ fontSize: '11px', color: 'var(--color-text-muted, #64748b)' }}>Unauthenticated view</span>
                 </div>
 
-                <h3 style={{ margin: '0 0 8px', fontSize: '18px', fontWeight: 700 }}>HealthTag Emergency Card</h3>
+                <h3 style={{ margin: '0 0 8px', fontSize: '18px', fontWeight: 700 }}>HealthTag Emergency Details</h3>
                 <p style={{ margin: '0 0 12px', fontSize: '12px', color: 'var(--color-text-muted, #64748b)' }}>
                   Patient name, contact names, photo, DOB, address, ABHA ID &amp; insurance are withheld.
                 </p>
@@ -1904,7 +1870,7 @@ export default function PatientDashboard() {
                           </Badge>
                           {sub && (
                             <Badge variant={sub.status === 'accepted' ? 'success' : sub.status === 'rejected' ? 'emergency' : 'warning'} size="sm">
-                              Insurer: {formatWorkflowStatus(sub.review_status || sub.status)} ({sub.claim_reference || 'simulated'})
+                              Insurer: {formatWorkflowStatus(sub.review_status || sub.status)} ({sub.claim_reference || 'Pending Ref'})
                             </Badge>
                           )}
                         </div>
@@ -1975,6 +1941,11 @@ export default function PatientDashboard() {
                         </div>
                       )}
 
+                      {st === 'claim_pending' && (
+                        <Alert variant="info" style={{ marginTop: '8px' }}>
+                          Insurance claim consent recorded (Yes). Waiting for Receptionist Desk to click &ldquo;Send to Insurance Company&rdquo; so the insurer can review it.
+                        </Alert>
+                      )}
                       {st === 'rejected' && (
                         <Alert variant="danger" style={{ marginTop: '8px' }}>
                           Claim rejected ({sub?.response_json?.reason || 'see insurer notice'}). This bill remains payable as self-pay.
@@ -2043,12 +2014,12 @@ export default function PatientDashboard() {
                             </div>
                             <div className="financial-col">
                               <span className="clinical-label">INSURER PAYOUT</span>
-                              <strong className="text-success">₹{Number(bill.insurance_settlement || 0).toLocaleString()}</strong>
+                              <strong className="text-success">₹{Number(adm.claim?.settlement_amount || 0).toLocaleString()}</strong>
                             </div>
                             <div className="financial-col">
                               <span className="clinical-label">YOUR BALANCE</span>
                               <strong className={isPaid ? 'text-success' : 'text-emergency'}>
-                                ₹{Number(bill.patient_balance || 0).toLocaleString()}
+                                ₹{Number(adm.patient_balance ?? bill.total_amount ?? 0).toLocaleString()}
                               </strong>
                             </div>
                           </div>
@@ -2063,11 +2034,11 @@ export default function PatientDashboard() {
                           </span>
                           <span className="formula-operator">=</span>
                           <span className="formula-item text-success">
-                            Insurer Settlement: <strong>₹{Number(bill.insurance_settlement || 0).toLocaleString()}</strong>
+                            Insurer Settlement: <strong>₹{Number(adm.claim?.settlement_amount || 0).toLocaleString()}</strong>
                           </span>
                           <span className="formula-operator">+</span>
                           <span className="formula-item text-emergency">
-                            Patient Balance: <strong>₹{Number(bill.patient_balance || 0).toLocaleString()}</strong>
+                            Patient Balance: <strong>₹{Number(adm.patient_balance ?? bill.total_amount ?? 0).toLocaleString()}</strong>
                           </span>
                         </div>
                       )}
@@ -2082,7 +2053,7 @@ export default function PatientDashboard() {
                             loading={payLoading}
                             onClick={() => handlePayBill(bill.id)}
                           >
-                            Pay & Settle Remaining Balance (₹{Number(bill.patient_balance).toLocaleString()})
+                            Pay &amp; Settle Remaining Balance (₹{Number(adm.patient_balance ?? bill.total_amount ?? 0).toLocaleString()})
                           </Button>
                         </div>
                       )}
@@ -2099,7 +2070,7 @@ export default function PatientDashboard() {
         {/* ─────────────────────────────────────────────────────────────
             PATIENT UPLOADED MEDICAL REPORTS & AI DISEASE SCANNER
            ───────────────────────────────────────────────────────────── */}
-        {activeTab === 'reports' && (
+        {activeTab === 'health' && (
         <Card className="patient-medical-reports-card">
           <CardHeader>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '8px' }}>
@@ -2256,21 +2227,67 @@ export default function PatientDashboard() {
         {/* ─────────────────────────────────────────────────────────────
             EMERGENCY SCAN ALERTS AUDIT LOG
            ───────────────────────────────────────────────────────────── */}
-        {activeTab === 'access' && (
+        {activeTab === 'nfc' && (
         <>
         <Card className="scan-alerts-card">
-          <CardHeader>
-            <CardTitle as="h2" icon={Bell}>
-              Emergency NFC Tap & Scan Alerts Log ({scanAlerts.length})
-            </CardTitle>
-            <CardSubtitle>
-              Real-time telemetry recorded whenever your NFC wristband is tapped or scanned in an emergency.
-            </CardSubtitle>
+          <CardHeader className="card-header-flex">
+            <div>
+              <CardTitle as="h2" icon={Bell}>
+                Emergency NFC Tap & Scan Alerts Log ({filteredScanAlerts.length}
+                {(scanFromDate || scanToDate) ? ` of ${scanAlerts.length}` : ''})
+              </CardTitle>
+              <CardSubtitle>
+                Real-time telemetry recorded whenever your NFC wristband is tapped or scanned in an emergency.
+              </CardSubtitle>
+            </div>
+            {scanAlerts.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--color-text-muted)', fontWeight: 600 }}>
+                  <span>From</span>
+                  <input
+                    type="date"
+                    aria-label="Filter scan alerts from date"
+                    value={scanFromDate}
+                    max={scanToDate || undefined}
+                    onChange={(e) => setScanFromDate(e.target.value)}
+                    className="ui-input"
+                    style={{ width: 'auto', minHeight: '34px', padding: '4px 8px', fontSize: '12.5px' }}
+                  />
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--color-text-muted)', fontWeight: 600 }}>
+                  <span>To</span>
+                  <input
+                    type="date"
+                    aria-label="Filter scan alerts to date"
+                    value={scanToDate}
+                    min={scanFromDate || undefined}
+                    onChange={(e) => setScanToDate(e.target.value)}
+                    className="ui-input"
+                    style={{ width: 'auto', minHeight: '34px', padding: '4px 8px', fontSize: '12.5px' }}
+                  />
+                </label>
+                {(scanFromDate || scanToDate) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setScanFromDate('');
+                      setScanToDate('');
+                    }}
+                  >
+                    Clear
+                  </Button>
+                )}
+              </div>
+            )}
           </CardHeader>
 
           <CardContent>
             {scanAlerts.length === 0 ? (
               <p className="clinical-empty-text">No emergency scan events recorded yet.</p>
+            ) : filteredScanAlerts.length === 0 ? (
+              <p className="clinical-empty-text">No scan alerts found in the selected date range.</p>
             ) : (
               <div className="table-responsive">
                 <table className="clinical-table" role="table">
@@ -2283,7 +2300,7 @@ export default function PatientDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {scanAlerts.map((alt) => (
+                    {filteredScanAlerts.map((alt) => (
                       <tr key={alt.id}>
                         <td>{new Date(alt.timestamp || alt.scanned_at).toLocaleString()}</td>
                         <td>
@@ -2405,6 +2422,39 @@ export default function PatientDashboard() {
           </CardContent>
         </Card>
         </>
+        )}
+
+        {/* Section 5: Who Accessed My Data (Role + Purpose + Timestamp, NO staff names) */}
+        {activeTab === 'nfc' && dashboard && (
+            <Card style={{ marginBottom: '20px' }}>
+              <CardHeader>
+                <CardTitle as="h2" icon={ShieldCheck}>
+                  Who Accessed My Data ({dashboard.access_history?.length || 0})
+                </CardTitle>
+                <CardSubtitle>
+                  Newest first — displays accessing role, purpose, and timestamp without staff names.
+                </CardSubtitle>
+              </CardHeader>
+              <CardContent>
+                {(!dashboard.access_history || dashboard.access_history.length === 0) ? (
+                  <p style={{ margin: 0, fontSize: '13px', color: 'var(--color-text-muted)' }}>No access events logged yet.</p>
+                ) : (
+                  <div style={{ display: 'grid', gap: '8px' }}>
+                    {dashboard.access_history.slice(0, 15).map((item) => (
+                      <div key={item.id} style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', fontSize: '13px' }}>
+                        <div>
+                          <Badge variant="neutral" size="sm" style={{ marginRight: '8px' }}>{item.role}</Badge>
+                          <span>{item.purpose}</span>
+                        </div>
+                        <span style={{ color: 'var(--color-text-muted)', fontSize: '12px' }}>
+                          {new Date(item.timestamp).toLocaleString()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
         )}
 
         {/* ─────────────────────────────────────────────────────────────

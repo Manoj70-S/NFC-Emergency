@@ -2726,6 +2726,70 @@ class AuthorizedDoctorAndBillingWorkflowTests(TestCase):
         self.assertNotIn("photo", pub.data)
 
 
+class SequentialNfcIdTests(TestCase):
+    def test_sequential_nfc_id_assignment_and_doctor_lookup_without_public_enumeration(self):
+        from rest_framework_simplejwt.tokens import RefreshToken
+        from api.models import Patient, resolve_patient_by_tag_token, resolve_patient_for_doctor
+
+        u1 = User.objects.create_user(username="seq_pat_1", password="x", first_name="Ramesh", last_name="Kumar", email="r1@example.com")
+        p1 = Patient.objects.create(user=u1, blood_group="B+", phone="+91-9999999999")
+        _, p2 = make_patient(username="seq_pat_2")
+        self.assertEqual(p1.nfc_id, "RAM-0001")
+        self.assertEqual(p2.nfc_id, "ALI-0002")
+
+        # Authenticated doctor lookup accepts 3-letter+4-digit NFC IDs (with or without hyphen) and secret tokens
+        self.assertEqual(resolve_patient_for_doctor("RAM-0001").pk, p1.pk)
+        self.assertEqual(resolve_patient_for_doctor("ram-0001").pk, p1.pk)
+        self.assertEqual(resolve_patient_for_doctor("RAM0001").pk, p1.pk)
+        self.assertEqual(resolve_patient_for_doctor("ALI-0002").pk, p2.pk)
+        self.assertEqual(resolve_patient_for_doctor(p1.tag_token).pk, p1.pk)
+
+        # Public unauthenticated endpoint rejects sequential NFC IDs to block enumeration
+        with self.assertRaises(Patient.DoesNotExist):
+            resolve_patient_by_tag_token("RAM-0001")
+        pub_seq = APIClient().get(reverse("public-tag", kwargs={"tag_token": "RAM-0001"}))
+        self.assertEqual(pub_seq.status_code, status.HTTP_404_NOT_FOUND)
+
+        # Doctor search & chart access work directly with RAM-0001
+        doc_user, doc = make_doctor(username="seq_doc_1", is_verified=True)
+        doc.licence_verified = True
+        doc.save(update_fields=["licence_verified"])
+        refresh = RefreshToken.for_user(doc_user)
+        refresh["face_verified"] = True
+        doc_client = APIClient()
+        doc_client.credentials(HTTP_AUTHORIZATION=f"Bearer {str(refresh.access_token)}")
+
+        search_res = doc_client.get("/api/doctor/patients/?q=RAM-0001")
+        self.assertEqual(search_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(search_res.data), 1)
+        self.assertEqual(search_res.data[0]["nfc_id"], "RAM-0001")
+
+        open_res = doc_client.get(reverse("doctor-patient-access", args=["RAM-0001"]) + "?purpose=treatment")
+        self.assertEqual(open_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(open_res.data["patient"]["nfc_id"], "RAM-0001")
+
+        from unittest.mock import MagicMock, patch
+
+        mock_nim_resp = MagicMock()
+        mock_nim_resp.status_code = 200
+        mock_nim_resp.json.return_value = {
+            "choices": [{"message": {"content": "Blood Group B+. No critical allergies recorded."}}]
+        }
+        with patch.dict("os.environ", {"NIM_API_KEY": "nvapi-test-key-123"}), \
+             patch("api.nim_service.requests.post", return_value=mock_nim_resp) as post_mock:
+            chat_res = doc_client.post(
+                reverse("doctor-patient-ai-chat", args=["RAM-0001"]),
+                {"message": "Summarize patient", "history": []},
+                format="json",
+            )
+        self.assertEqual(chat_res.status_code, status.HTTP_200_OK)
+        self.assertIn("no-store", chat_res["Cache-Control"])
+        self.assertEqual(chat_res.data["nfc_id"], "RAM-0001")
+        self.assertIn("Blood Group B+", chat_res.data["reply"])
+        self.assertTrue(post_mock.called)
+
+
+
 
 
 

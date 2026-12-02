@@ -14,7 +14,7 @@ import secrets
 from decimal import Decimal
 from cryptography.fernet import Fernet
 from django.contrib.auth.models import User
-from django.db import models
+from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 
 
@@ -245,6 +245,15 @@ class Patient(models.Model):
         default=_generate_tag_token,
         editable=False,  # changed only via the regen/lost endpoint
     )
+    # Human-readable sequential patient NFC ID assigned in registration order (e.g. pt-0001).
+    nfc_id = models.CharField(
+        max_length=20,
+        unique=True,
+        blank=True,
+        editable=False,
+        db_index=True,
+        help_text="Human-readable sequential patient NFC ID (e.g. pt-0001).",
+    )
     tag_linked_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -308,6 +317,40 @@ class Patient(models.Model):
     def __str__(self) -> str:
         name = self.full_name
         return f"Patient: {name}"
+
+    @staticmethod
+    def _nfc_prefix(first_name: str = "", username: str = "") -> str:
+        import re
+
+        letters = re.sub(r"[^A-Za-z]", "", first_name or "")
+        if len(letters) < 3:
+            letters += re.sub(r"[^A-Za-z]", "", username or "")
+        return (letters[:3] or "PAT").upper().ljust(3, "X")
+
+    @classmethod
+    def _next_nfc_id(cls, first_name: str = "", username: str = "") -> str:
+        max_seq = 0
+        for raw in cls.objects.exclude(nfc_id="").values_list("nfc_id", flat=True):
+            if isinstance(raw, str):
+                tail = raw.rsplit("-", 1)[-1] if "-" in raw else raw[3:]
+                if tail.isdigit():
+                    max_seq = max(max_seq, int(tail))
+        prefix = cls._nfc_prefix(first_name, username)
+        return f"{prefix}-{max_seq + 1:04d}"
+
+    def save(self, *args, **kwargs):
+        if not self.nfc_id:
+            first_name = getattr(self.user, "first_name", "") if getattr(self, "user_id", None) else ""
+            username = getattr(self.user, "username", "") if getattr(self, "user_id", None) else ""
+            for _ in range(5):
+                self.nfc_id = self._next_nfc_id(first_name=first_name, username=username)
+                try:
+                    with transaction.atomic():
+                        return super().save(*args, **kwargs)
+                except IntegrityError:
+                    self.nfc_id = ""
+            raise IntegrityError("Could not assign unique sequential patient nfc_id.")
+        return super().save(*args, **kwargs)
 
     def regenerate_token(self) -> str:
         """
@@ -696,6 +739,20 @@ def resolve_patient_by_tag_token(tag_token: str) -> Patient:
     return Patient.objects.get(tag_token=tag_token)
 
 
+def resolve_patient_for_doctor(identifier: str) -> Patient:
+    """Resolve a Patient for authenticated clinicians by nfc_id (e.g. RAM-0001 / RAM0001) or tag_token."""
+    import re
+    from django.db.models import Q
+
+    ident = (identifier or "").strip()
+    if not ident:
+        raise Patient.DoesNotExist("Patient lookup identifier is empty.")
+    query = Q(tag_token=ident) | Q(nfc_id__iexact=ident)
+    if re.fullmatch(r"[A-Za-z]{3}\d{4,}", ident):
+        query |= Q(nfc_id__iexact=f"{ident[:3]}-{ident[3:]}")
+    return Patient.objects.get(query)
+
+
 # ── Phase 6: Hospital Insurance Claims & Adjudication Models ──────────────────
 
 class InsuranceCompany(models.Model):
@@ -952,10 +1009,12 @@ class Bill(models.Model):
 class BillItem(models.Model):
     """Line-item breakdown within a hospital bill."""
     CATEGORY_CHOICES = [
+        ("CONSULTATION", "Doctor Consultation"),
         ("ROOM", "Room Rent"),
         ("ICU", "ICU Charges"),
         ("SURGERY", "Surgery / OT"),
         ("MEDICINE", "Pharmacy / Medications"),
+        ("XRAY", "X-Ray / Imaging"),
         ("LAB", "Diagnostics / Lab"),
         ("OTHER", "Other / Administrative"),
     ]
@@ -1256,6 +1315,9 @@ class ClinicalVisit(models.Model):
     diagnosis = models.TextField()
     treatment = models.TextField(blank=True, default="")
     notes = models.TextField(blank=True, default="")
+    consultation_type = models.CharField(max_length=40, blank=True, default="CONSULTATION")
+    ordered_xrays = models.JSONField(default=list, blank=True)
+    checkup_completed = models.BooleanField(default=True)
     patient_confirmed = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -1686,16 +1748,11 @@ class DoctorFaceChallenge(models.Model):
 
     @classmethod
     def issue_for_doctor(cls, doctor: Doctor, purpose: str = "verify", ttl_seconds: int | None = None) -> tuple["DoctorFaceChallenge", str, str]:
-        import random
         from datetime import timedelta
         from django.conf import settings
 
-        prompts = {
-            cls.CHALLENGE_BLINK: "Look straight at the camera and blink naturally twice.",
-            cls.CHALLENGE_TURN_LEFT: "Slowly turn your head slightly to the left, then back to center.",
-            cls.CHALLENGE_TURN_RIGHT: "Slowly turn your head slightly to the right, then back to center.",
-        }
-        challenge_type = random.SystemRandom().choice(list(prompts.keys()))
+        challenge_type = cls.CHALLENGE_BLINK
+        prompt = "Look straight at the camera and blink once."
         raw_nonce = secrets.token_urlsafe(32)
         ttl = ttl_seconds or getattr(settings, "FACE_CHALLENGE_TTL_SECONDS", 180)
         obj = cls.objects.create(
@@ -1705,7 +1762,7 @@ class DoctorFaceChallenge(models.Model):
             purpose=purpose,
             expires_at=timezone.now() + timedelta(seconds=ttl),
         )
-        return obj, raw_nonce, prompts[challenge_type]
+        return obj, raw_nonce, prompt
 
     @classmethod
     def consume_nonce(cls, doctor: Doctor, raw_nonce: str) -> tuple[bool, "DoctorFaceChallenge | None", str]:

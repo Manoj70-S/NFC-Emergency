@@ -10,8 +10,6 @@ import {
   FileText,
   Lock,
   ExternalLink,
-  Sun,
-  Moon,
   Menu,
   X,
   Stethoscope,
@@ -26,27 +24,17 @@ export default function Navbar() {
   const location = useLocation();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [theme, setTheme] = useState(() => {
-    return localStorage.getItem('app_theme') || 'light';
-  });
 
+  // Enforce clean light mode and clear any legacy dark-mode state
   useEffect(() => {
-    if (theme === 'dark') {
-      document.documentElement.setAttribute('data-theme', 'dark');
-    } else {
-      document.documentElement.removeAttribute('data-theme');
-    }
-    localStorage.setItem('app_theme', theme);
-  }, [theme]);
+    document.documentElement.removeAttribute('data-theme');
+    localStorage.removeItem('app_theme');
+  }, []);
 
   // Close mobile drawer upon route change
   useEffect(() => {
     setMobileMenuOpen(false);
   }, [location.pathname]);
-
-  const toggleTheme = () => {
-    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
-  };
 
   const handleLogout = async () => {
     await logout();
@@ -105,7 +93,7 @@ export default function Navbar() {
                     to="/insurer"
                     className={`site-header__link ${location.pathname === '/insurer' ? 'is-active' : ''}`}
                   >
-                    <ShieldCheck size={16} /> Insurer Demo
+                    <ShieldCheck size={16} /> Insurer Portal
                   </Link>
                 )}
 
@@ -158,17 +146,6 @@ export default function Navbar() {
                 )}
               </div>
 
-              {/* Theme Toggle */}
-              <button
-                type="button"
-                onClick={toggleTheme}
-                className="site-header__theme-btn"
-                aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-                title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-              >
-                {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
-              </button>
-
               {/* Sign Out Button */}
               <Button
                 variant="outline"
@@ -182,15 +159,6 @@ export default function Navbar() {
             </div>
           ) : (
             <div className="site-header__auth-group">
-              <button
-                type="button"
-                onClick={toggleTheme}
-                className="site-header__theme-btn"
-                aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-                title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-              >
-                {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
-              </button>
               <Link to="/login" className="site-header__auth-login">
                 Sign In
               </Link>
@@ -203,14 +171,6 @@ export default function Navbar() {
 
         {/* Mobile Menu Button */}
         <div className="site-header__mobile-actions">
-          <button
-            type="button"
-            onClick={toggleTheme}
-            className="site-header__theme-btn"
-            aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-          >
-            {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
-          </button>
           <button
             type="button"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}

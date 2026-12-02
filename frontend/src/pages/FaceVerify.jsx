@@ -10,7 +10,7 @@
  */
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Camera, ShieldCheck, CheckCircle2, ArrowRight, RefreshCw, ShieldAlert } from 'lucide-react';
+import { Camera, ShieldCheck, CheckCircle2, ArrowRight, ShieldAlert } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import Button from '../components/ui/Button';
@@ -19,8 +19,8 @@ import Badge from '../components/ui/Badge';
 import Alert from '../components/ui/Alert';
 import Input from '../components/ui/Input';
 
-const VERIFY_FRAMES = 5;
-const FRAME_INTERVAL_MS = 180;
+const VERIFY_FRAMES = 6;
+const FRAME_INTERVAL_MS = 140;
 
 export default function FaceVerify() {
   const navigate = useNavigate();
@@ -36,7 +36,7 @@ export default function FaceVerify() {
 
   const [challengeNonce, setChallengeNonce] = useState(() => sessionStorage.getItem('face_challenge_nonce') || '');
   const [challengePrompt, setChallengePrompt] = useState(
-    () => sessionStorage.getItem('face_challenge_prompt') || 'Look straight at the camera and follow the live prompt.'
+    () => sessionStorage.getItem('face_challenge_prompt') || 'Look straight at the camera and blink once.'
   );
 
   // Explicit required states:
@@ -78,7 +78,7 @@ export default function FaceVerify() {
     return '';
   }, []);
 
-  // Activate camera only after Step 1 pending token exists
+  // Activate camera only after Step 1 pending token exists (never restart camera when challengeNonce updates)
   useEffect(() => {
     if (!hasPendingToken) return undefined;
     let active = true;
@@ -111,14 +111,16 @@ export default function FaceVerify() {
         setError('Camera unavailable or permission denied. Enable camera access to continue verification.');
       });
 
-    if (!challengeNonce) {
-      requestNewChallenge();
-    }
-
     return () => {
       active = false;
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
+  }, [hasPendingToken]);
+
+  useEffect(() => {
+    if (hasPendingToken && !challengeNonce) {
+      requestNewChallenge();
+    }
   }, [hasPendingToken, challengeNonce, requestNewChallenge]);
 
   const handleCredentialSubmit = async (e) => {
@@ -166,10 +168,10 @@ export default function FaceVerify() {
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!video || !canvas || video.readyState < 2) return null;
-    canvas.width = 400;
-    canvas.height = 300;
-    canvas.getContext('2d').drawImage(video, 0, 0, 400, 300);
-    return canvas.toDataURL('image/jpeg', 0.80).split(',')[1];
+    canvas.width = 320;
+    canvas.height = 240;
+    canvas.getContext('2d').drawImage(video, 0, 0, 320, 240);
+    return canvas.toDataURL('image/jpeg', 0.75).split(',')[1];
   }, []);
 
   const handleVerify = useCallback(async () => {
@@ -238,8 +240,11 @@ export default function FaceVerify() {
         sessionStorage.removeItem('face_challenge_prompt');
         const rawRedirect = sessionStorage.getItem('doctor_redirect_after_login') || '/doctor';
         sessionStorage.removeItem('doctor_redirect_after_login');
-        const redirect = rawRedirect.startsWith('/doctor') || rawRedirect.startsWith('/records') ? rawRedirect : '/doctor';
-        setTimeout(() => navigate(redirect), 1200);
+        const redirect =
+          rawRedirect.startsWith('/doctor') || rawRedirect.startsWith('/records') || rawRedirect.startsWith('/t/')
+            ? rawRedirect
+            : '/doctor';
+        setTimeout(() => navigate(redirect), 350);
       } else {
         setAttemptsRemaining(data.attempts_remaining ?? null);
         if (data.retry_after_seconds) {
@@ -268,12 +273,6 @@ export default function FaceVerify() {
       setStep('prompt');
     }
   }, [retryCountdown, challengeNonce, requestNewChallenge, captureFrame, cameraLabel, loginWithSession, navigate]);
-
-  const handleRetryReset = async () => {
-    setError(null);
-    setAuthStatus(cameraReady ? 'Face detected' : 'Waiting for camera');
-    await requestNewChallenge();
-  };
 
   return (
     <main className="auth-page" role="main">
@@ -451,15 +450,6 @@ export default function FaceVerify() {
                       : step === 'verifying'
                       ? 'Verifying Identity…'
                       : 'Start Live Verification'}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="md"
-                    icon={RefreshCw}
-                    disabled={step !== 'prompt'}
-                    onClick={handleRetryReset}
-                  >
-                    Retry / New Challenge
                   </Button>
                   <Button
                     variant="outline"

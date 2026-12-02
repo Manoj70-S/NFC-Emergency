@@ -59,18 +59,21 @@ from .models import (
     ClaimConsent,
     Notification,
     resolve_patient_by_tag_token,
+    resolve_patient_for_doctor,
 )
 from .bill_state_machine import normalize_bill_status, transition_bill_status
 from .doctor_billing_service import (
     MockInsurerAdapter,
     create_draft_bill_for_visit,
     evaluate_visit_verification,
+    get_hospital_fixed_tariff,
 )
 from .ai_docs import extract_text_from_file, analyze_medical_document_text, verify_blood_group_proof
 from .nim_service import (
     NIMDocumentService,
     NIMExtractionError,
     detect_allergy_suggestions,
+    summarize_patient_for_doctor,
     verify_document_identity,
 )
 from .permissions import (
@@ -394,7 +397,7 @@ class DoctorLocationView(APIView):
 
     def post(self, request, tag_token: str):
         try:
-            patient = resolve_patient_by_tag_token(tag_token)
+            patient = resolve_patient_for_doctor(tag_token)
         except Patient.DoesNotExist:
             raise Http404("Invalid or revoked HealthTag.")
 
@@ -447,7 +450,7 @@ class DoctorRecordView(APIView):
 
     def get(self, request, tag_token: str):
         try:
-            patient = resolve_patient_by_tag_token(tag_token)
+            patient = resolve_patient_for_doctor(tag_token)
         except Patient.DoesNotExist:
             raise Http404("Invalid or revoked HealthTag.")
 
@@ -544,7 +547,7 @@ class ConfirmIdentityView(APIView):
 
     def post(self, request, tag_token: str):
         try:
-            patient = resolve_patient_by_tag_token(tag_token)
+            patient = resolve_patient_for_doctor(tag_token)
         except Patient.DoesNotExist:
             raise Http404("Invalid or revoked HealthTag.")
 
@@ -745,7 +748,7 @@ class BreakGlassRecordView(APIView):
             })
 
         try:
-            patient = resolve_patient_by_tag_token(tag_token)
+            patient = resolve_patient_for_doctor(tag_token)
         except Patient.DoesNotExist:
             raise Http404("Invalid or revoked HealthTag.")
 
@@ -801,7 +804,7 @@ class DoctorAISummaryView(APIView):
 
     def get(self, request, tag_token: str):
         try:
-            patient = resolve_patient_by_tag_token(tag_token)
+            patient = resolve_patient_for_doctor(tag_token)
         except Patient.DoesNotExist:
             raise Http404("Invalid or revoked HealthTag.")
 
@@ -845,19 +848,19 @@ class RegisterView(generics.CreateAPIView):
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
         role = request.data.get("role", "patient")
-        return Response(
-            {
-                "detail": (
-                    "Account created successfully. "
-                    + (
-                        "Your account is pending admin verification."
-                        if role == "doctor"
-                        else "You can now log in."
-                    )
+        resp = {
+            "detail": (
+                "Account created successfully. "
+                + (
+                    "Your account is pending admin verification."
+                    if role == "doctor"
+                    else "You can now log in."
                 )
-            },
-            status=status.HTTP_201_CREATED,
-        )
+            )
+        }
+        if role == "patient" and hasattr(user, "patient_profile"):
+            resp["nfc_id"] = user.patient_profile.nfc_id
+        return Response(resp, status=status.HTTP_201_CREATED)
 
 
 # ── Patient profile ───────────────────────────────────────────────────────────
@@ -1234,7 +1237,7 @@ class DoctorRecordPhotoView(APIView):
 
     def get(self, request, tag_token: str):
         try:
-            patient = resolve_patient_by_tag_token(tag_token)
+            patient = resolve_patient_for_doctor(tag_token)
         except Patient.DoesNotExist:
             raise Http404("Invalid or revoked HealthTag.")
 
@@ -1297,7 +1300,7 @@ class ProtectedPatientProfileView(APIView):
 
     def get(self, request, tag_token: str):
         try:
-            patient = resolve_patient_by_tag_token(tag_token)
+            patient = resolve_patient_for_doctor(tag_token)
         except Patient.DoesNotExist:
             raise Http404("Invalid or revoked HealthTag.")
 
@@ -1815,7 +1818,7 @@ class DoctorPatientDocumentDownloadView(APIView):
 
     def get(self, request, tag_token: str, pk: int):
         try:
-            patient = resolve_patient_by_tag_token(tag_token)
+            patient = resolve_patient_for_doctor(tag_token)
         except Patient.DoesNotExist:
             raise Http404("Invalid or revoked HealthTag.")
 
@@ -1868,7 +1871,7 @@ class ReceptionistPatientSearchView(APIView):
         q = request.query_params.get("q", "").strip()
 
         if token:
-            patients = Patient.objects.filter(tag_token=token)
+            patients = Patient.objects.filter(Q(tag_token=token) | Q(nfc_id__iexact=token))
         elif q:
             patients = Patient.objects.filter(
                 Q(user__first_name__icontains=q)
@@ -1877,6 +1880,7 @@ class ReceptionistPatientSearchView(APIView):
                 | Q(phone__icontains=q)
                 | Q(blood_group__iexact=q)
                 | Q(tag_token=q)
+                | Q(nfc_id__iexact=q)
             )
         else:
             patients = Patient.objects.all()[:25]
@@ -1894,6 +1898,7 @@ class ReceptionistPatientSearchView(APIView):
                 "blood_group": p.blood_group,
                 "dob": p.dob,
                 "gender": p.gender,
+                "nfc_id": p.nfc_id,
                 "tag_token": p.tag_token,
                 "policies": PatientPolicySerializer(active_policies, many=True).data,
             })
@@ -2115,6 +2120,54 @@ class ReceptionistPreAuthSubmitView(APIView):
             )
 
         return Response(ClaimSerializer(claim).data, status=status.HTTP_201_CREATED)
+
+
+class ReceptionistInsurancePlanListView(APIView):
+    """GET /api/receptionist/insurance-plans/ — List available insurance plans to link to a patient."""
+    permission_classes = [IsReceptionist]
+
+    def get(self, request):
+        plans = InsurancePlan.objects.select_related("company").order_by("company__name", "name")
+        data = [
+            {
+                "id": p.pk,
+                "name": p.name,
+                "company_name": p.company.name,
+                "company_code": p.company.code,
+                "max_coverage_limit": str(p.max_coverage_limit),
+                "coverage_percentage": str(p.coverage_percentage),
+            }
+            for p in plans
+        ]
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class ReceptionistPatientPolicyCreateView(APIView):
+    """POST /api/receptionist/patients/<int:patient_id>/policies/ — Attach an active insurance policy to a patient."""
+    permission_classes = [IsReceptionist]
+
+    def post(self, request, patient_id: int):
+        patient = get_object_or_404(Patient, pk=patient_id)
+        plan_id = request.data.get("plan_id")
+        policy_number = (request.data.get("policy_number") or "").strip()[:100]
+        if not plan_id:
+            raise ValidationError({"plan_id": "Insurance plan is required."})
+        if not policy_number:
+            policy_number = f"POL-{patient.nfc_id or patient.pk}-{uuid.uuid4().hex[:5].upper()}"
+        plan = get_object_or_404(InsurancePlan.objects.select_related("company"), pk=plan_id)
+
+        today = timezone.localdate()
+        policy, _ = PatientPolicy.objects.update_or_create(
+            policy_number=policy_number,
+            defaults={
+                "patient": patient,
+                "plan": plan,
+                "valid_from": today,
+                "valid_to": today.replace(year=today.year + 1),
+                "is_active": True,
+            },
+        )
+        return Response(PatientPolicySerializer(policy).data, status=status.HTTP_201_CREATED)
 
 
 # ── Phase 8: Insurance Claims Adjudication Views ──────────────────────────────
@@ -2406,6 +2459,7 @@ def _build_dashboard_payload(patient: Patient) -> dict:
         },
         "clinical_visits": ClinicalVisitSerializer(visits, many=True).data,
         "healthtag": {
+            "nfc_id": patient.nfc_id,
             "tag_token": patient.tag_token,
             "status": "active" if patient.is_tag_active else "revoked",
             "is_tag_active": patient.is_tag_active,
@@ -2902,12 +2956,18 @@ class DoctorPatientAllergyView(APIView):
     permission_classes = [IsVerifiedDoctor, IsRegisteredDevice]
 
     def get(self, request, tag_token: str):
-        patient = get_object_or_404(Patient, tag_token=tag_token)
+        try:
+            patient = resolve_patient_for_doctor(tag_token)
+        except Patient.DoesNotExist:
+            raise Http404("Invalid or revoked HealthTag.")
         allergies = patient.structured_allergies.all()
         return Response(AllergySerializer(allergies, many=True).data)
 
     def post(self, request, tag_token: str):
-        patient = get_object_or_404(Patient, tag_token=tag_token)
+        try:
+            patient = resolve_patient_for_doctor(tag_token)
+        except Patient.DoesNotExist:
+            raise Http404("Invalid or revoked HealthTag.")
         doctor = request.user.doctor_profile
 
         note = (request.data.get("note") or "").strip()
@@ -3002,11 +3062,12 @@ class DoctorPatientSearchView(APIView):
             # Never expose a patient name directory without an explicit NFC ID search
             return _no_store(Response([], status=status.HTTP_200_OK))
 
-        qs = Patient.objects.select_related("user").filter(Q(tag_token__iexact=q))
+        qs = Patient.objects.select_related("user").filter(Q(tag_token__iexact=q) | Q(nfc_id__iexact=q))
         results = [
             {
                 "id": p.pk,
                 "name": p.full_name,
+                "nfc_id": p.nfc_id,
                 "tag_token": p.tag_token,
                 "blood_group": p.blood_group,
                 "gender": p.gender,
@@ -3028,7 +3089,7 @@ class DoctorPatientDocumentUploadView(APIView):
 
     def post(self, request, tag_token: str):
         try:
-            patient = resolve_patient_by_tag_token(tag_token)
+            patient = resolve_patient_for_doctor(tag_token)
         except Patient.DoesNotExist:
             raise Http404("Invalid or revoked HealthTag.")
 
@@ -3092,7 +3153,7 @@ class DoctorPatientAccessView(APIView):
             )
 
         try:
-            patient = resolve_patient_by_tag_token(tag_token)
+            patient = resolve_patient_for_doctor(tag_token)
         except Patient.DoesNotExist:
             raise Http404("Invalid or revoked HealthTag.")
 
@@ -3141,6 +3202,8 @@ class DoctorPatientAccessView(APIView):
             },
             "patient": {
                 "id": patient.pk,
+                "nfc_id": patient.nfc_id,
+                "tag_token": patient.tag_token,
                 "name": patient.full_name,
                 "photo": f"/api/records/{patient.tag_token}/photo/" if patient.photo else None,
                 "blood_group": patient.blood_group,
@@ -3160,8 +3223,114 @@ class DoctorPatientAccessView(APIView):
             ).data,
             "allergies": AllergySerializer(allergies_qs, many=True).data,
             "price_list": getattr(settings, "DOCTOR_BILLING_PRICE_LIST", {}),
+            "clinical_options": {
+                "consultations": [{"code": it["code"], "label": it["label"]} for it in get_hospital_fixed_tariff().get("doctor", [])],
+                "medicines": [it["label"] for it in get_hospital_fixed_tariff().get("medicines", [])],
+                "xrays": [it["label"] for it in get_hospital_fixed_tariff().get("xrays", [])],
+            },
         }
         return _no_store(Response(payload, status=status.HTTP_200_OK))
+
+
+class DoctorPatientChatView(APIView):
+    """
+    POST /api/doctor/patients/<tag_token>/ai-chat/
+    Uses NVIDIA NIM (NIM_API_KEY / NIM_MODEL in backend/.env) to summarize
+    all clinical, demographic, report, allergy, and admission details for an opened patient.
+    Requires approved face-verified doctor + active AccessSession.
+    """
+
+    permission_classes = [IsApprovedDoctor]
+
+    def post(self, request, tag_token: str):
+        try:
+            patient = resolve_patient_for_doctor(tag_token)
+        except Patient.DoesNotExist:
+            raise Http404("Invalid or revoked HealthTag.")
+
+        self.check_object_permissions(request, patient)
+
+        visits = [
+            {
+                "date": v.visit_date.isoformat() if v.visit_date else None,
+                "doctor": f"Dr. {v.doctor.user.get_full_name() or v.doctor.user.username}" if v.doctor_id else None,
+                "symptoms": v.symptoms,
+                "diagnosis": v.diagnosis,
+                "treatment": v.treatment,
+                "notes": v.notes,
+                "prescriptions": [
+                    f"{rx.drug} {rx.dose} ({rx.frequency}, {rx.duration})"
+                    for rx in v.prescriptions.all()
+                ],
+            }
+            for v in patient.clinical_visits.select_related("doctor__user").prefetch_related("prescriptions").all()[:10]
+        ]
+
+        documents = [
+            {
+                "title": d.title,
+                "doc_type": d.doc_type,
+                "status": d.verification_status,
+                "ai_summary": d.ai_summary,
+                "extracted_text": (d.extracted_text or "")[:600],
+            }
+            for d in patient.uploaded_documents.all()[:10]
+        ]
+
+        allergies = [
+            f"{a.name} ({a.status})"
+            for a in patient.structured_allergies.exclude(status=Allergy.STATUS_REJECTED)
+        ]
+
+        admissions = [
+            {
+                "status": a.status,
+                "admission_date": a.admission_date.isoformat() if a.admission_date else None,
+                "discharge_date": a.discharge_date.isoformat() if a.discharge_date else None,
+                "diagnosis": a.diagnosis,
+                "treatment": a.treatment,
+            }
+            for a in patient.admissions.all()[:5]
+        ]
+
+        patient_context = {
+            "nfc_id": patient.nfc_id,
+            "name": patient.full_name,
+            "dob": str(patient.dob) if patient.dob else None,
+            "gender": patient.gender,
+            "phone": patient.phone,
+            "city": patient.city,
+            "abha_id": patient.abha_id,
+            "blood_group": patient.blood_group,
+            "blood_group_status": patient.blood_group_verification_status,
+            "height_cm": float(patient.height_cm) if patient.height_cm is not None else None,
+            "weight_kg": float(patient.weight_kg) if patient.weight_kg is not None else None,
+            "identification_marks": patient.identification_marks,
+            "appearance_notes": patient.appearance_notes,
+            "allergies": allergies,
+            "clinical_visits": visits,
+            "medical_reports": documents,
+            "admissions": admissions,
+        }
+
+        message = str(request.data.get("message") or "").strip()
+        history = request.data.get("history") if isinstance(request.data.get("history"), list) else []
+
+        try:
+            result = summarize_patient_for_doctor(patient_context, message=message, history=history)
+        except NIMExtractionError as exc:
+            return _no_store(Response({"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE))
+
+        return _no_store(
+            Response(
+                {
+                    "reply": result["reply"],
+                    "model": result["model"],
+                    "nfc_id": patient.nfc_id,
+                },
+                status=status.HTTP_200_OK,
+            )
+        )
 
 
 class DoctorCreateVisitView(APIView):
@@ -3176,7 +3345,7 @@ class DoctorCreateVisitView(APIView):
 
     def post(self, request, tag_token: str):
         try:
-            patient = resolve_patient_by_tag_token(tag_token)
+            patient = resolve_patient_for_doctor(tag_token)
         except Patient.DoesNotExist:
             raise Http404("Invalid or revoked HealthTag.")
 
@@ -3198,6 +3367,13 @@ class DoctorCreateVisitView(APIView):
 
         treatment = (request.data.get("treatment") or "").strip()
         notes = (request.data.get("notes") or "").strip()
+        consultation_type = str(request.data.get("consultation_type") or "CONSULTATION").strip().upper()
+        if consultation_type not in (getattr(settings, "HOSPITAL_FIXED_TARIFF", {}).get("doctor") or {}):
+            consultation_type = "CONSULTATION"
+        raw_xrays = request.data.get("ordered_xrays") or []
+        if not isinstance(raw_xrays, list):
+            raise ValidationError({"ordered_xrays": "ordered_xrays must be a list."})
+        ordered_xrays = [str(x).strip()[:120] for x in raw_xrays if str(x).strip()]
         prescriptions_raw = request.data.get("prescriptions") or []
         if not isinstance(prescriptions_raw, list):
             raise ValidationError({"prescriptions": "Prescriptions must be a list."})
@@ -3211,6 +3387,9 @@ class DoctorCreateVisitView(APIView):
                 diagnosis=diagnosis,
                 treatment=treatment,
                 notes=notes,
+                consultation_type=consultation_type,
+                ordered_xrays=ordered_xrays,
+                checkup_completed=True,
                 patient_confirmed=False,
             )
             rx_objs = []
@@ -3247,9 +3426,21 @@ class DoctorCreateVisitView(APIView):
                 user=request.user,
                 patient=patient,
                 role="doctor",
-                purpose="Recorded clinical visit (awaiting patient confirmation)",
+                purpose="Completed clinical checkup (queued for receptionist billing)",
                 ip_address=_get_client_ip(request),
             )
+            rec_users = [r.user for r in Receptionist.objects.select_related("user").filter(is_verified=True)]
+            if rec_users:
+                Notification.objects.bulk_create(
+                    [
+                        Notification(
+                            user=u,
+                            type="checkup_completed",
+                            message=f"Checkup #{visit.pk} completed ({patient.nfc_id or patient.tag_token}); ready for receptionist bill generation.",
+                        )
+                        for u in rec_users
+                    ]
+                )
 
         logger.info("Doctor pk=%s recorded ClinicalVisit pk=%s for patient pk=%s", doctor.pk, visit.pk, patient.pk)
         suggested_allergies = detect_allergy_suggestions(notes)

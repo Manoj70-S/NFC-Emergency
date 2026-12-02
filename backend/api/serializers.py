@@ -462,6 +462,7 @@ class PatientSelfSerializer(serializers.ModelSerializer):
     photo = serializers.SerializerMethodField(read_only=True)
     blood_group_proof_url = serializers.SerializerMethodField(read_only=True)
     tag_token = serializers.CharField(read_only=True)
+    nfc_id = serializers.CharField(read_only=True)
     tag_linked_at = serializers.DateTimeField(read_only=True)
     access_pin = serializers.CharField(write_only=True, required=False, allow_blank=True)
     has_pin = serializers.SerializerMethodField(read_only=True)
@@ -501,6 +502,7 @@ class PatientSelfSerializer(serializers.ModelSerializer):
             "identification_marks",
             "appearance_notes",
             "tag_token",
+            "nfc_id",
             "tag_linked_at",
             "show_phone",
             "show_blood_group",
@@ -525,6 +527,7 @@ class PatientSelfSerializer(serializers.ModelSerializer):
             "weight_verification_status",
             "weight_verified_at",
             "tag_token",
+            "nfc_id",
             "tag_linked_at",
             "has_pin",
         ]
@@ -944,6 +947,7 @@ class AdmissionSerializer(serializers.ModelSerializer):
     doctor_name = serializers.SerializerMethodField()
     bill = BillSerializer(read_only=True)
     claim = serializers.SerializerMethodField()
+    patient_policies = serializers.SerializerMethodField()
 
     class Meta:
         model = Admission
@@ -960,6 +964,7 @@ class AdmissionSerializer(serializers.ModelSerializer):
             "status",
             "bill",
             "claim",
+            "patient_policies",
         ]
         read_only_fields = ["admission_date"]
 
@@ -975,6 +980,12 @@ class AdmissionSerializer(serializers.ModelSerializer):
         if hasattr(obj, "bill") and hasattr(obj.bill, "claim"):
             return ClaimSerializer(obj.bill.claim).data
         return None
+
+    def get_patient_policies(self, obj):
+        if not obj.patient_id:
+            return []
+        policies = obj.patient.policies.filter(is_active=True).select_related("plan__company")
+        return PatientPolicySerializer(policies, many=True).data
 
 
 class ClaimsOfficerClaimSerializer(serializers.ModelSerializer):
@@ -1297,6 +1308,9 @@ class ClinicalVisitSerializer(serializers.ModelSerializer):
             "diagnosis",
             "treatment",
             "notes",
+            "consultation_type",
+            "ordered_xrays",
+            "checkup_completed",
             "patient_confirmed",
             "prescriptions",
         ]
@@ -1407,6 +1421,9 @@ class DoctorVisitSerializer(serializers.ModelSerializer):
             "diagnosis",
             "treatment",
             "notes",
+            "consultation_type",
+            "ordered_xrays",
+            "checkup_completed",
             "patient_confirmed",
             "prescriptions",
             "verification_check",

@@ -342,3 +342,107 @@ class ReceptionistWorkflowTests(TestCase):
         # Audit log records actions
         self.rec_client.post(reverse("billing-verify", args=[self.bill.pk]), {}, format="json")
         self.assertTrue(AccessLog.objects.filter(patient=self.pat, role="receptionist").exists())
+
+    def test_doctor_complete_checkup_receptionist_fixed_price_generate_bill_and_send_claim(self):
+        # 1. Doctor opens patient session and clicks Complete Checkup (no bill created by doctor)
+        doc_client = self._auth(self.doc_user, face_verified=True)
+        acc_res = doc_client.get(reverse("doctor-patient-access", args=[self.pat.tag_token]) + "?purpose=treatment")
+        self.assertIn("Dolo 650mg", acc_res.data["clinical_options"]["medicines"])
+        v_res = doc_client.post(
+            reverse("doctor-patient-visits", args=[self.pat.tag_token]),
+            {
+                "consultation_type": "CONSULTATION",
+                "symptoms": "Persistent cough and fever",
+                "diagnosis": "Community-Acquired Pneumonia",
+                "treatment": "Antibiotic + Chest Imaging",
+                "prescriptions": [
+                    {"drug": "Azithromycin 500mg", "dose": "500mg", "frequency": "1-0-0", "duration": "5 days"},
+                    {"drug": "Dolo 650mg", "dose": "650mg", "frequency": "SOS", "duration": "3 days"},
+                ],
+                "ordered_xrays": ["Chest X-Ray"],
+            },
+            format="json",
+        )
+        self.assertEqual(v_res.status_code, status.HTTP_201_CREATED)
+        visit_id = v_res.data["visit"]["id"]
+        self.assertEqual(Bill.objects.filter(visit_id=visit_id).count(), 0)
+        self.assertTrue(Notification.objects.filter(user=self.rec_user, type="checkup_completed").exists())
+
+        # 2. Receptionist views completed checkup with fixed Doctor (500) + Azithromycin (180) + Dolo 650mg (40) + X-Ray (600) = 1320.00
+        pend_res = self.rec_client.get(reverse("receptionist-pending-checkups"))
+        self.assertEqual(pend_res.status_code, status.HTTP_200_OK)
+        row = next(r for r in pend_res.data["pending_checkups"] if r["visit_id"] == visit_id)
+        for forbidden in ("photo", "medical_records", "abha_id", "address", "allergies"):
+            self.assertNotIn(forbidden, row)
+        self.assertEqual(Decimal(row["preview_total"]), Decimal("1320.00"))
+
+        # 3. Unchecked identity Check blocks Generate Bill
+        blk = self.rec_client.post(
+            reverse("receptionist-generate-bill", args=[visit_id]),
+            {"identity_confirmed": False},
+            format="json",
+        )
+        self.assertEqual(blk.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(blk.data["bill_blocked"])
+
+        # 4. Receptionist confirms physical identity & generates fixed-price bill -> awaiting_patient
+        gen = self.rec_client.post(
+            reverse("receptionist-generate-bill", args=[visit_id]),
+            {"identity_confirmed": True},
+            format="json",
+        )
+        self.assertEqual(gen.status_code, status.HTTP_201_CREATED)
+        gen_bill_id = gen.data["bill"]["id"]
+        self.assertEqual(gen.data["bill"]["status"], "awaiting_patient")
+        self.assertEqual(Decimal(gen.data["bill"]["total_amount"]), Decimal("1320.00"))
+        cats = {it["category"] for it in gen.data["bill"]["items"]}
+        self.assertEqual(cats, {"CONSULTATION", "MEDICINE", "XRAY"})
+
+        # 5. Patient confirms + gives ClaimConsent=Yes -> Receptionist sends to insurance company
+        self.pat_client.post(reverse("patient-me-bill-confirm", args=[gen_bill_id]), {}, format="json")
+        self.pat_client.post(reverse("patient-me-bill-consent", args=[gen_bill_id]), {"agreed": True}, format="json")
+        send_res = self.rec_client.post(reverse("billing-send-claim", args=[gen_bill_id]), {}, format="json")
+        self.assertEqual(send_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(send_res.data["status"], "sent")
+        self.assertTrue(InsurerSubmission.objects.filter(bill_id=gen_bill_id).exists())
+
+        # 6. Legacy draft bill can transition cleanly via send-to-patient
+        stp = self.rec_client.post(reverse("billing-send-to-patient", args=[self.bill.pk]), {}, format="json")
+        self.assertEqual(stp.status_code, status.HTTP_200_OK)
+        self.assertEqual(stp.data["status"], "awaiting_patient")
+
+    def test_admission_serializer_exposes_patient_policies_and_receptionist_can_link_policy(self):
+        from api.models import InsuranceCompany, InsurancePlan
+
+        comp = InsuranceCompany.objects.create(name="Star Health Test", code="STAR_TST")
+        plan = InsurancePlan.objects.create(
+            company=comp,
+            name="Comprehensive Test Shield",
+            coverage_percentage=Decimal("80.00"),
+            co_pay_percentage=Decimal("20.00"),
+            max_coverage_limit=Decimal("500000.00"),
+        )
+        adm_res = self.rec_client.post(
+            reverse("admission-list-create"),
+            {"bed_id": self.bed1.pk, "patient_id": self.pat.pk, "diagnosis": "Observation"},
+            format="json",
+        )
+        self.assertEqual(adm_res.status_code, status.HTTP_201_CREATED)
+        adm_id = adm_res.data["id"]
+
+        plans_res = self.rec_client.get(reverse("receptionist-insurance-plans"))
+        self.assertEqual(plans_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(any(pl["id"] == plan.pk for pl in plans_res.data))
+
+        link_res = self.rec_client.post(
+            reverse("receptionist-patient-policy-create", args=[self.pat.pk]),
+            {"plan_id": plan.pk, "policy_number": "POL-LINK-01"},
+            format="json",
+        )
+        self.assertEqual(link_res.status_code, status.HTTP_201_CREATED)
+
+        list_res = self.rec_client.get(reverse("receptionist-admissions"))
+        self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+        row = next(r for r in list_res.data if r["id"] == adm_id)
+        self.assertEqual(len(row["patient_policies"]), 1)
+        self.assertEqual(row["patient_policies"][0]["policy_number"], "POL-LINK-01")

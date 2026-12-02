@@ -8,13 +8,11 @@ import {
   RefreshCw,
   AlertTriangle,
   FileText,
-  Info,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import Button from '../components/ui/Button';
 import Badge from '../components/ui/Badge';
 import Alert from '../components/ui/Alert';
-import PortalGuideStrip from '../components/ui/PortalGuideStrip';
 import { formatWorkflowStatus, formatOriginLabel } from '../utils/statusLabels';
 import { Card, CardHeader, CardTitle, CardSubtitle, CardContent } from '../components/ui/Card';
 
@@ -70,9 +68,11 @@ export default function InsurerDashboard() {
   const [rejectNote, setRejectNote] = useState('');
   const [moreInfoMsg, setMoreInfoMsg] = useState('');
 
-  const loadQueue = async (activeFilter = filterKey) => {
-    setQueueLoading(true);
-    setQueueError(null);
+  const loadQueue = async (activeFilter = filterKey, silent = false) => {
+    if (!silent) {
+      setQueueLoading(true);
+      setQueueError(null);
+    }
     try {
       const qs = activeFilter ? `?status=${encodeURIComponent(activeFilter)}` : '';
       const res = await apiRequest(`/insurer/claims/${qs}`);
@@ -83,14 +83,21 @@ export default function InsurerDashboard() {
       const data = await res.json();
       setClaims(Array.isArray(data) ? data : []);
     } catch (err) {
-      setQueueError(err.message || 'Unable to load claims queue.');
+      if (!silent) setQueueError(err.message || 'Unable to load claims queue.');
     } finally {
-      setQueueLoading(false);
+      if (!silent) setQueueLoading(false);
     }
   };
 
   useEffect(() => {
     loadQueue(filterKey);
+    const tick = () => loadQueue(filterKey, true);
+    const interval = setInterval(tick, 5000);
+    window.addEventListener('focus', tick);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', tick);
+    };
   }, [filterKey]);
 
   const openClaim = async (id) => {
@@ -149,7 +156,7 @@ export default function InsurerDashboard() {
       if (!res.ok) throw new Error(data.detail || 'Approval failed.');
       setDetail(data);
       setDecisionNote('');
-      setFeedback('Claim approved (simulated insurer). Receptionist and patient notified.');
+      setFeedback('Claim approved. Receptionist and patient notified.');
       loadQueue(filterKey);
     } catch (err) {
       setErrorMsg(err.message);
@@ -177,7 +184,7 @@ export default function InsurerDashboard() {
       if (!res.ok) throw new Error(data.detail || 'Rejection failed.');
       setDetail(data);
       setRejectNote('');
-      setFeedback('Claim rejected (simulated insurer). Receptionist and patient notified.');
+      setFeedback('Claim rejected. Receptionist and patient notified.');
       loadQueue(filterKey);
     } catch (err) {
       setErrorMsg(err.message);
@@ -221,14 +228,9 @@ export default function InsurerDashboard() {
   return (
     <main className="dashboard-page" role="main">
       <div className="dashboard-page__container">
-        <Alert variant="warning" icon={Info} title="Insurer demo view (simulated)">
-          Demo-only <strong>insurer_reviewer</strong> workspace. No real insurer is connected. Step 1 AI checks provide
-          suggestions only; a human reviewer must always make the final decision.
-        </Alert>
-
-        <div className="dashboard-page__header" style={{ marginTop: '14px' }}>
+        <div className="dashboard-page__header">
           <div>
-            <h1 className="dashboard-page__title">Insurer Demo View (Simulated)</h1>
+            <h1 className="dashboard-page__title">Insurer Claims Portal</h1>
             <p className="dashboard-page__subtitle">
               Incoming confirmed & consented claims — Step 1 AI check &amp; Step 2 manual review
             </p>
@@ -244,14 +246,6 @@ export default function InsurerDashboard() {
             Refresh Queue
           </Button>
         </div>
-
-        <PortalGuideStrip
-          steps={[
-            { title: 'Pick Submitted Claim', desc: 'Only patient-confirmed & consented bills appear here.' },
-            { title: 'Step 1: AI Suggestion', desc: 'Run automated checks for mismatches, limits, and plausibility.' },
-            { title: 'Step 2: Human Decision', desc: 'Approve, reject with a clear reason, or request more info.' },
-          ]}
-        />
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '16px' }}>
           {QUEUE_FILTERS.map((f) => (

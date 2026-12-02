@@ -391,3 +391,90 @@ class NIMDocumentService:
             raise NIMExtractionError("NIM returned an empty response.")
 
         return self.validate_extraction_payload(content)
+
+
+def summarize_patient_for_doctor(
+    patient_context: Dict[str, Any],
+    message: str = "",
+    history: Optional[List[Dict[str, str]]] = None,
+) -> Dict[str, str]:
+    """
+    Summarize or answer doctor clinical questions about an opened patient using NVIDIA NIM.
+    Never logs PHI or raw responses. Raises NIMExtractionError on config/network failure.
+    """
+    svc = NIMDocumentService()
+    if not svc.is_configured:
+        raise NIMExtractionError("NVIDIA NIM API key is not configured in backend/.env.")
+
+    system_prompt = (
+        "You are an AI clinical assistant for an authorized hospital physician. "
+        "Summarize and answer questions strictly from the provided verified patient record below. "
+        "Never invent lab values, allergies, diagnoses, or medications not present in the record. "
+        "Be concise, structured with clear bullet points, and highlight allergies/contraindications first."
+    )
+
+    chat_messages: List[Dict[str, Any]] = [
+        {
+            "role": "system",
+            "content": f"{system_prompt}\n\nPatient Record JSON:\n{json.dumps(patient_context, ensure_ascii=False)}",
+        }
+    ]
+
+    for turn in (history or [])[-6:]:
+        if isinstance(turn, dict):
+            role = turn.get("role")
+            text = str(turn.get("content") or "").strip()
+            if role in ("user", "assistant") and text:
+                chat_messages.append({"role": role, "content": text[:1500]})
+
+    user_prompt = (message or "").strip()[:1000] or (
+        "Summarize all details about this patient cleanly for the attending physician: "
+        "demographics & identifiers, blood group & vitals, allergies & risks, "
+        "recent clinical visits/prescriptions, medical reports, and current admission/bill status."
+    )
+    chat_messages.append({"role": "user", "content": user_prompt})
+
+    endpoint = f"{svc.base_url}/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {svc.api_key}",
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+    payload: Dict[str, Any] = {
+        "model": svc.model,
+        "messages": chat_messages,
+        "temperature": 0.2,
+        "max_tokens": 768,
+    }
+    if "nemotron" in svc.model.lower():
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
+
+    try:
+        resp = requests.post(endpoint, headers=headers, json=payload, timeout=svc.timeout)
+        if resp.status_code in (400, 422) and "chat_template_kwargs" in payload:
+            payload.pop("chat_template_kwargs", None)
+            resp = requests.post(endpoint, headers=headers, json=payload, timeout=svc.timeout)
+        if resp.status_code in (404, 410) and svc.model != svc.DEFAULT_VISION_MODEL:
+            payload["model"] = svc.DEFAULT_VISION_MODEL
+            resp = requests.post(endpoint, headers=headers, json=payload, timeout=svc.timeout)
+    except requests.RequestException as exc:
+        logger.warning("NIM doctor chat network/timeout failure: %s", type(exc).__name__)
+        raise NIMExtractionError("NVIDIA NIM request failed or timed out.") from exc
+
+    if resp.status_code >= 400:
+        logger.warning("NIM doctor chat HTTP error status=%s", resp.status_code)
+        raise NIMExtractionError(f"NVIDIA NIM service returned HTTP {resp.status_code}.")
+
+    try:
+        msg = resp.json()["choices"][0]["message"]
+        reply = msg.get("content")
+        if (reply is None or (isinstance(reply, str) and not reply.strip())) and msg.get("reasoning_content"):
+            reply = msg["reasoning_content"]
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise NIMExtractionError("NVIDIA NIM returned an unexpected response structure.") from exc
+
+    reply_text = str(reply or "").strip()
+    if not reply_text:
+        raise NIMExtractionError("NVIDIA NIM returned an empty summary.")
+
+    return {"reply": reply_text, "model": payload["model"]}

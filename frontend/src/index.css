@@ -29,6 +29,10 @@ body {
   min-height: 100vh;
 }
 
+h1, h2, h3 {
+  font-family: var(--font-family-display);
+}
+
 a {
   color: var(--color-primary);
   text-decoration: none;
@@ -850,6 +854,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .emergency-screen {
   padding: var(--space-3) var(--space-3) var(--space-8);
   min-height: calc(100vh - 72px);
+  font-variant-numeric: tabular-nums;
 }
 
 .emergency-screen__container {
@@ -903,6 +908,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   font-weight: var(--font-weight-extrabold);
   color: var(--color-text-primary);
   line-height: var(--line-height-tight);
+  letter-spacing: -0.02em;
 }
 
 .emergency-hero__location {
@@ -952,6 +958,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 }
 
 .vital-box__blood-value {
+  font-family: var(--font-family-display);
   font-size: var(--font-size-2xl);
   font-weight: var(--font-weight-extrabold);
   line-height: 1;
@@ -2345,6 +2352,42 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .dashboard-tab.is-active {
   color: var(--color-primary);
   border-bottom-color: var(--color-primary);
+}
+
+.dashboard-tabs--compact {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+  overflow-x: visible;
+}
+
+.dashboard-tabs--compact .dashboard-tab {
+  justify-content: center;
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .dashboard-tabs--compact {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-bottom: none;
+    gap: 8px;
+  }
+
+  .dashboard-tabs--compact .dashboard-tab {
+    padding: 10px 8px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--color-bg-surface);
+    white-space: normal;
+    line-height: 1.25;
+    min-height: 46px;
+  }
+
+  .dashboard-tabs--compact .dashboard-tab.is-active {
+    background: var(--color-primary-light);
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+  }
 }
 
 .dashboard-split-layout {

@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { apiRequest } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import PortalGuideStrip from '../components/ui/PortalGuideStrip';
 import {
   ShieldCheck,
   FileCheck,
@@ -207,14 +206,6 @@ export default function ClaimsDashboard() {
             Refresh Claims
           </Button>
         </div>
-
-        <PortalGuideStrip
-          steps={[
-            { title: 'Select a Claim', desc: 'Pick an incoming hospital claim from the left list.' },
-            { title: 'Review Policy Limits', desc: 'Check covered amounts, deductibles, and hospital charges.' },
-            { title: 'Approve or Reject', desc: 'Record your final payout decision with a clear note.' },
-          ]}
-        />
 
         {/* Global Feedback Alerts */}
         {error && (

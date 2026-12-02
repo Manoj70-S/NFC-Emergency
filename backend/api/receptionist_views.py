@@ -24,7 +24,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .bill_state_machine import normalize_bill_status, transition_bill_status
-from .doctor_billing_service import MockInsurerAdapter
+from .doctor_billing_service import (
+    MockInsurerAdapter,
+    build_fixed_price_items_for_visit,
+    generate_fixed_bill_for_visit_by_receptionist,
+    get_hospital_fixed_tariff,
+)
 from .insurer_claim_service import log_insurer_audit
 from .models import (
     AccessLog,
@@ -34,6 +39,7 @@ from .models import (
     BillItem,
     ClaimConsent,
     ClaimReview,
+    ClinicalVisit,
     InsurerSubmission,
     Notification,
     Patient,
@@ -46,6 +52,7 @@ from .serializers import (
     BillingQueueSerializer,
     NotificationSerializer,
     PatientBillSerializer,
+    VerificationCheckSerializer,
     WardSerializer,
 )
 
@@ -115,6 +122,190 @@ class BillingVerifyView(APIView):
                 )
         logger.info("Receptionist pk=%s verified Bill pk=%s", request.user.pk, bill.pk)
         return _no_store(Response(BillingQueueSerializer(bill).data, status=status.HTTP_200_OK))
+
+
+class BillingSendToPatientView(APIView):
+    """POST /api/billing/<id>/send-to-patient/ — Send draft/verified outpatient bill to patient for confirmation."""
+
+    permission_classes = [IsReceptionist]
+
+    def post(self, request, pk: int):
+        with transaction.atomic():
+            bill = get_object_or_404(
+                Bill.objects.select_for_update().select_related("visit__patient__user", "admission__patient__user"),
+                pk=pk,
+            )
+            current = normalize_bill_status(bill.status)
+            if current == "draft":
+                transition_bill_status(bill, "verified")
+            transition_bill_status(bill, "awaiting_patient")
+            bill.approved_by = request.user
+            bill.save(update_fields=["status", "approved_by"])
+
+            patient = _bill_patient(bill)
+            if patient:
+                if patient.user:
+                    Notification.objects.create(
+                        user=patient.user,
+                        type="bill_ready",
+                        bill=bill,
+                        message=f"Bill #{bill.pk} (₹{bill.total_amount}) is ready for your review and confirmation.",
+                    )
+                AccessLog.objects.create(
+                    user=request.user,
+                    patient=patient,
+                    role="receptionist",
+                    purpose="Sent bill to patient for confirmation",
+                    ip_address=_get_client_ip(request),
+                )
+        logger.info("Receptionist pk=%s sent Bill pk=%s to patient", request.user.pk, bill.pk)
+        return _no_store(Response(BillingQueueSerializer(bill).data, status=status.HTTP_200_OK))
+
+
+class ReceptionistPendingCheckupsView(APIView):
+    """
+    GET /api/receptionist/checkups/pending/
+    Lists doctor-completed checkups awaiting receptionist verification & fixed-price bill generation,
+    along with the fixed hospital tariff catalog (doctor, medicines, xrays).
+    Never exposes photo, medical_records, abha_id, address, or allergies.
+    """
+
+    permission_classes = [IsReceptionist]
+
+    def get(self, request):
+        visits = (
+            ClinicalVisit.objects.filter(checkup_completed=True, visit_bill__isnull=True)
+            .select_related("patient__user", "doctor__user", "verification_check")
+            .prefetch_related("prescriptions")
+            .order_by("-visit_date", "-id")[:50]
+        )
+        tariff = get_hospital_fixed_tariff()
+        rows = []
+        for v in visits:
+            preview_items = build_fixed_price_items_for_visit(v)
+            preview_total = sum(Decimal(str(it["amount"])) for it in preview_items)
+            patient = v.patient
+            rec_bg = (patient.blood_group or "").strip().upper() or "UNKNOWN"
+            proof_bg = (patient.blood_group_proof_detected or "").strip().upper()
+            bg_mismatch = bool(
+                patient.blood_group_verification_status == "needs review"
+                and proof_bg
+                and rec_bg != "UNKNOWN"
+                and proof_bg != rec_bg
+            )
+            rows.append(
+                {
+                    "visit_id": v.pk,
+                    "visit_date": v.visit_date,
+                    "patient_name": patient.full_name,
+                    "nfc_id": patient.nfc_id,
+                    "doctor_name": v.doctor_name or (f"Dr. {v.doctor.user.get_full_name() or v.doctor.user.username}" if v.doctor_id and v.doctor.user else "Attending Physician"),
+                    "consultation_type": v.consultation_type or "CONSULTATION",
+                    "diagnosis": v.diagnosis,
+                    "treatment": v.treatment,
+                    "prescriptions": [
+                        {"drug": rx.drug, "dose": rx.dose, "frequency": rx.frequency, "duration": rx.duration}
+                        for rx in v.prescriptions.all()
+                    ],
+                    "ordered_xrays": list(v.ordered_xrays or []),
+                    "blood_group_mismatch": bg_mismatch,
+                    "blood_group_status": patient.blood_group_verification_status or "self-reported",
+                    "fixed_items_preview": [
+                        {
+                            "description": it["description"],
+                            "category": it["category"],
+                            "amount": str(it["amount"]),
+                        }
+                        for it in preview_items
+                    ],
+                    "preview_total": str(Decimal(preview_total).quantize(Decimal("0.01"))),
+                }
+            )
+        return _no_store(Response({"tariff": tariff, "pending_checkups": rows}, status=status.HTTP_200_OK))
+
+
+class ReceptionistGenerateBillView(APIView):
+    """
+    POST /api/receptionist/checkups/<int:pk>/generate-bill/
+    Shifted verification & fixed-price bill generation handled by Receptionist:
+    verifies identity + record consistency, computes fixed doctor/medicine/X-ray charges,
+    creates Bill in awaiting_patient state, and notifies patient.
+    """
+
+    permission_classes = [IsReceptionist]
+
+    def post(self, request, pk: int):
+        visit = get_object_or_404(
+            ClinicalVisit.objects.select_related("patient__user", "doctor__user").prefetch_related("prescriptions"),
+            pk=pk,
+        )
+        identity_confirmed = bool(request.data.get("identity_confirmed", False))
+        consultation_type = request.data.get("consultation_type") or None
+        extra_medicines = request.data.get("extra_medicines") or []
+        extra_xrays = request.data.get("extra_xrays") or []
+        if not isinstance(extra_medicines, list) or not isinstance(extra_xrays, list):
+            raise ValidationError({"detail": "extra_medicines and extra_xrays must be lists."})
+
+        check, bill, blocked = generate_fixed_bill_for_visit_by_receptionist(
+            visit,
+            receptionist_user=request.user,
+            identity_confirmed=identity_confirmed,
+            consultation_type=consultation_type,
+            extra_medicines=extra_medicines,
+            extra_xrays=extra_xrays,
+        )
+
+        if blocked or not bill:
+            AccessLog.objects.create(
+                user=request.user,
+                patient=visit.patient,
+                role="receptionist",
+                purpose="Receptionist bill generation blocked on verification check",
+                ip_address=_get_client_ip(request),
+                identity_confirmed=identity_confirmed,
+            )
+            return _no_store(
+                Response(
+                    {
+                        "detail": (
+                            "Confirm physical patient identity matches the patient on record before generating the bill."
+                            if not identity_confirmed
+                            else "Bill generation BLOCKED: blood group mismatch detected and flagged for admin review."
+                        ),
+                        "verification": VerificationCheckSerializer(check).data,
+                        "bill_blocked": True,
+                        "flagged_for_admin": check.flagged_for_admin,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            )
+
+        if visit.patient.user:
+            Notification.objects.create(
+                user=visit.patient.user,
+                type="bill_ready",
+                bill=bill,
+                message=f"Bill #{bill.pk} (₹{bill.total_amount}) generated by Receptionist is ready for your confirmation.",
+            )
+        AccessLog.objects.create(
+            user=request.user,
+            patient=visit.patient,
+            role="receptionist",
+            purpose="Verified patient identity and generated fixed-price bill",
+            ip_address=_get_client_ip(request),
+            identity_confirmed=True,
+        )
+        logger.info("Receptionist pk=%s generated Bill pk=%s for Visit pk=%s", request.user.pk, bill.pk, visit.pk)
+        return _no_store(
+            Response(
+                {
+                    "verification": VerificationCheckSerializer(check).data,
+                    "bill_blocked": False,
+                    "bill": BillingQueueSerializer(bill).data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+        )
 
 
 class BillingAddDischargeView(APIView):

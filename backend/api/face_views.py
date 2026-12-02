@@ -39,6 +39,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from .biometric_service import (
     process_enrollment_frames,
+    trigger_background_warmup,
     verify_1to1_face,
     verify_live_frames_only,
 )
@@ -194,7 +195,7 @@ def _failure_code_and_message(raw_msg: str) -> tuple[str, str, bool]:
         "poor_lighting": "Poor lighting detected. Adjust lighting on your face.",
         "low_contrast": "Low image contrast detected. Improve lighting conditions.",
         "incomplete_face": "Incomplete facial capture. Center your full face inside the guide.",
-        "incomplete_enrollment": "Please rotate head slightly and blink across frames during capture.",
+        "incomplete_enrollment": "Please look straight at the camera and blink once during capture.",
         "inconsistent_frames": "Captured frames did not consistently depict the same face.",
         "liveness_failed": "Liveness verification failed. Complete the displayed challenge naturally.",
         "insufficient_frames": "Insufficient valid frames captured for verification.",
@@ -464,6 +465,7 @@ class DoctorPasswordLoginView(APIView):
         challenge_purpose = "verify" if is_enrolled else "enroll"
         ch_obj, raw_nonce, prompt = DoctorFaceChallenge.issue_for_doctor(doctor, purpose=challenge_purpose)
         pending_token = generate_pending_token(user.pk)
+        trigger_background_warmup()
 
         _log_auth_audit(user, AuthAuditLog.STEP_PASSWORD, True, request, "password_ok")
         return Response(
@@ -499,6 +501,7 @@ class DoctorFaceLivenessView(APIView):
     throttle_scope = "biometric_liveness"
 
     def get(self, request):
+        trigger_background_warmup()
         pending = request.query_params.get("pending_token", "") or request.META.get("HTTP_X_PENDING_TOKEN", "")
         purpose = request.query_params.get("purpose", "verify")
         if purpose not in ("enroll", "re_enroll", "verify", "liveness"):
