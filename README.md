@@ -77,10 +77,9 @@ flowchart TD
 | **Patient (Alice)** | `patient_alice` | `Patient123!` | Policyholder & In-Patient Episode |
 | **Patient (Bob)** | `patient_bob` | `Patient123!` | Secondary Patient (Isolation Tests) |
 
-- **Production Frontend (Vercel):** `https://medical-two-theta.vercel.app`
-- **Production Backend API (Render):** `https://nfc-medical-backend.onrender.com/api/`
-- **Alice's NFC Emergency Card (Production):** `https://medical-two-theta.vercel.app/t/anWsFn0II6K6Xrnpko6baw`
-- **Bob's NFC Emergency Card (Production):** `https://medical-two-theta.vercel.app/t/cxg_fo81_IVp7op9vhL1wQ`
+- **Public Tunnel / Hosting:** Cloudflare (`cloudflared tunnel --url http://127.0.0.1:5173`)
+- **Local Frontend Dev Server:** `http://localhost:5173` (proxying `/api` and `/media` to Django)
+- **Local Backend API:** `http://127.0.0.1:8011/api/`
 
 ---
 
@@ -181,18 +180,13 @@ npm run dev
        [ Clients / Browsers / NFC Taps ]
                      │
                      ▼
-           [ Cloudflare CDN / WAF ]
+           [ Cloudflare Tunnel / CDN / WAF ]
            ├─ Enforces HTTPS & HSTS
-           ├─ Blocks DDoS & Malicious Bots
+           ├─ Proxies traffic cleanly to local/hosted origin
            │
-           ├──► [ Frontend: Vercel ]
-           │    React 18 + Vite SPA
-           │    Client routes: /t/:token, /doctor, /receptionist, /claims, /patient
-           │
-           └──► [ Backend: Render / DigitalOcean ]
-                Django 5.0 + Gunicorn (4 Workers) + WhiteNoise
-                PostgreSQL (Managed RDS / Neon)
-                Redis (Distributed Throttling & Session Cache)
+           └──► [ Vite Frontend (`:5173`) -> Django API (`:8011`) ]
+                React 18 + Vite SPA (`/t/:token`, `/doctor`, `/receptionist`, `/insurer`, `/patient`)
+                Django 5.0 + SQLite / PostgreSQL
 ```
 
 ### Environment Variables (.env)

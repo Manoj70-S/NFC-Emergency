@@ -163,11 +163,12 @@ from corsheaders.defaults import default_headers
 
 CORS_ALLOWED_ORIGINS = config(
     "CORS_ALLOWED_ORIGINS",
-    default="http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000,https://medical-two-theta.vercel.app",
+    default="http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000",
     cast=Csv(),
 )
 CORS_ALLOWED_ORIGIN_REGEXES = [
-    r"^https:\/\/.*\.vercel\.app$",
+    r"^https:\/\/.*\.trycloudflare\.com$",
+    r"^https:\/\/.*\.pages\.dev$",
     r"^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$",
 ]
 CORS_ALLOW_CREDENTIALS = True
@@ -224,7 +225,7 @@ LOGGING = {
 }
 
 # ── Frontend URL for NFC Tag and QR Code URLs ──────────────────────────────────
-FRONTEND_URL = config("FRONTEND_URL", default="https://medical-two-theta.vercel.app")
+FRONTEND_URL = config("FRONTEND_URL", default="http://localhost:5173")
 
 
 # ── Face Biometric Authentication ─────────────────────────────────────────────

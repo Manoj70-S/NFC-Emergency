@@ -1498,7 +1498,7 @@ class PatientReportLostView(APIView):
         )
         frontend_base = (
             request.headers.get("Origin")
-            or getattr(settings, "FRONTEND_URL", "https://medical-two-theta.vercel.app")
+            or getattr(settings, "FRONTEND_URL", "http://localhost:5173")
         )
         new_url = f"{frontend_base.rstrip('/')}/t/{new_token}"
         return Response(

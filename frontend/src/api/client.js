@@ -2,15 +2,7 @@
  * API client with JWT storage, Bearer authentication headers,
  * and automatic refresh token rotation.
  */
-export const API_BASE =
-  import.meta.env.VITE_API_BASE_URL ||
-  (import.meta.env.DEV ||
-  (typeof window !== 'undefined' &&
-    (window.location.hostname === 'localhost' ||
-      window.location.hostname === '127.0.0.1' ||
-      window.location.hostname.includes('trycloudflare.com')))
-    ? '/api'
-    : 'https://nfc-medical-backend.onrender.com/api');
+export const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api';
 
 
 export const getAuthToken = () => localStorage.getItem('access_token');

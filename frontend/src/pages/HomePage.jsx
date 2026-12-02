@@ -17,7 +17,7 @@ export default function HomePage() {
 
   // Test tokens from the seed command
   const aliceToken = 'anWsFn0II6K6Xrnpko6baw';
-  const aliceUrl = 'https://medical-two-theta.vercel.app/t/anWsFn0II6K6Xrnpko6baw';
+  const aliceUrl = `${typeof window !== 'undefined' ? window.location.origin : ''}/t/${aliceToken}`;
 
   const portalHome = {
     patient: { path: '/patient', label: 'Open My Health & Student/Patient Portal' },
