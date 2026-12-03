@@ -19,7 +19,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="patient",
             name="nfc_id",
-            field=models.CharField(blank=True, db_index=True, max_length=20, null=True),
+            field=models.CharField(blank=True, max_length=20, null=True),
         ),
         migrations.RunPython(assign_sequential_nfc_ids, migrations.RunPython.noop),
         migrations.AlterField(
