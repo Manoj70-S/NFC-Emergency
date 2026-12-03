@@ -33,6 +33,7 @@ from api.models import (
     EmergencyContact,
     InsuranceCompany,
     InsurancePlan,
+    InsurerReviewer,
     MedicalRecord,
     Patient,
     PatientPolicy,
@@ -194,6 +195,22 @@ class Command(BaseCommand):
             officer.is_verified = True
             officer.save(update_fields=["is_verified"])
         self.stdout.write("  [OK] Verified Insurance Claims Officer (Karan Mehta - Star Health) created.")
+
+        insurer_demo_user = self._create_user(
+            username="insurer_demo",
+            password="InsurerDemo123!",
+            first_name="Demo",
+            last_name="Insurer Reviewer",
+            email="insurer_demo@healthtag.local",
+        )
+        insurer_rev, _ = InsurerReviewer.objects.get_or_create(
+            user=insurer_demo_user,
+            defaults={"reviewer_code": "DEMO-REV-01", "is_verified": True},
+        )
+        if not insurer_rev.is_verified:
+            insurer_rev.is_verified = True
+            insurer_rev.save(update_fields=["is_verified"])
+        self.stdout.write("  [OK] Simulated Insurer Reviewer (insurer_demo) created.")
 
         # ── 6. Patient Alice Johnson ──────────────────────────────────────────
         alice_user = self._create_user(
@@ -759,6 +776,7 @@ class Command(BaseCommand):
         self.stdout.write("  Doctor (Pending) doctor_pending       Doctor123!       MD-654321 (Unverified)")
         self.stdout.write("  Receptionist     receptionist_riya    Reception123!    Hospital Intake Desk")
         self.stdout.write("  Claims Officer   officer_karan        Claims123!       Star Health Adjudicator")
+        self.stdout.write("  Insurer Reviewer insurer_demo         InsurerDemo123!  Simulated Insurer Portal")
         self.stdout.write("  Patient (Alice)  patient_alice        Patient123!      Tag Token: " + alice.tag_token)
         self.stdout.write("  Patient (Bob)    patient_bob          Patient123!      Tag Token: " + bob.tag_token)
         self.stdout.write("  Patient (Ramesh) patient_ramesh       Patient123!      Tag Token: " + ramesh.tag_token)
