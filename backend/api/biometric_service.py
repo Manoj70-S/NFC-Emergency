@@ -55,11 +55,30 @@ _cascade_instance = None
 _landmarker_instance = None
 _fasnet_instance = None
 _arcface_ready = False
+_sface_recognizer = None
+_yunet_detector = None
 _warmup_started = False
 
 
+def get_active_backend_mode() -> str:
+    raw = str(getattr(settings, "FACE_RECOGNITION_BACKEND", "arcface")).strip().lower()
+    return "sface" if raw == "sface" else "arcface"
+
+
+def get_active_model_name() -> str:
+    return "SFace" if get_active_backend_mode() == "sface" else "ArcFace"
+
+
+def get_expected_embedding_dim() -> int:
+    return 128 if get_active_backend_mode() == "sface" else 512
+
+
+def _is_low_memory_mode() -> bool:
+    return bool(getattr(settings, "IS_LOW_MEMORY_ENV", False)) or get_active_backend_mode() == "sface"
+
+
 def trigger_background_warmup() -> None:
-    """Pre-load Haar, MediaPipe, MiniFASNet, and ArcFace off the request path once per worker."""
+    """Pre-load active facial recognition and PAD models off the request path once per worker."""
     global _warmup_started
     if _warmup_started or "test" in sys.argv:
         return
@@ -68,8 +87,14 @@ def trigger_background_warmup() -> None:
             return
         _warmup_started = True
 
+    loaders = (
+        (_get_haar_cascade, _get_yunet_detector, _get_sface_recognizer)
+        if _is_low_memory_mode()
+        else (_get_haar_cascade, _get_mediapipe_landmarker, _get_fasnet, _ensure_arcface)
+    )
+
     def _warm():
-        for fn in (_get_haar_cascade, _get_mediapipe_landmarker, _get_fasnet, _ensure_arcface):
+        for fn in loaders:
             try:
                 fn()
             except Exception:
@@ -151,7 +176,7 @@ def _get_haar_cascade():
 
 def _get_mediapipe_landmarker():
     global _landmarker_instance
-    if not getattr(settings, "ENABLE_MEDIAPIPE", True):
+    if _is_low_memory_mode() or not getattr(settings, "ENABLE_MEDIAPIPE", True):
         return None
     if _landmarker_instance is False:
         return None
@@ -210,6 +235,84 @@ def _ensure_arcface():
             from deepface import DeepFace
             DeepFace.build_model("ArcFace")
             _arcface_ready = True
+
+
+def _resolve_weight_file(filename: str) -> str | None:
+    deepface_home = os.environ.get("DEEPFACE_HOME", str(settings.BASE_DIR))
+    for folder in (
+        os.path.join(str(settings.BASE_DIR), ".deepface", "weights"),
+        os.path.join(deepface_home, ".deepface", "weights"),
+        os.path.join(os.getcwd(), ".deepface", "weights"),
+        os.path.join(os.getcwd(), "backend", ".deepface", "weights"),
+    ):
+        candidate = os.path.join(folder, filename)
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def _get_sface_recognizer():
+    global _sface_recognizer
+    if _sface_recognizer is not None:
+        return _sface_recognizer
+    import cv2
+
+    model_path = _resolve_weight_file("face_recognition_sface_2021dec.onnx")
+    if not model_path:
+        raise ValueError("face_model_unavailable: SFace ONNX weights file missing.")
+    with _lock:
+        if _sface_recognizer is None:
+            _sface_recognizer = cv2.FaceRecognizerSF.create(model_path, "")
+        return _sface_recognizer
+
+
+def _get_yunet_detector():
+    global _yunet_detector
+    if _yunet_detector is False:
+        return None
+    if _yunet_detector is not None:
+        return _yunet_detector
+    import cv2
+
+    model_path = _resolve_weight_file("face_detection_yunet_2023mar.onnx")
+    if not model_path:
+        _yunet_detector = False
+        return None
+    with _lock:
+        if _yunet_detector is None:
+            try:
+                _yunet_detector = cv2.FaceDetectorYN.create(model_path, "", (320, 320), 0.75, 0.3, 50)
+            except Exception as exc:
+                logger.warning("YuNet detector unavailable: %s", exc)
+                _yunet_detector = False
+                return None
+        return _yunet_detector if _yunet_detector is not False else None
+
+
+def _detect_yunet_faces(bgr: np.ndarray) -> tuple[list[tuple[int, int, int, int]], Any]:
+    detector = _get_yunet_detector()
+    if detector is None:
+        return [], None
+    ih, iw = bgr.shape[:2]
+    with _lock:
+        detector.setInputSize((iw, ih))
+        _, raw_faces = detector.detect(bgr)
+    if raw_faces is None or len(raw_faces) == 0:
+        return [], None
+    boxes = []
+    for row in raw_faces:
+        bx, by, bw, bh = [max(0, int(round(v))) for v in row[:4]]
+        if bw > 0 and bh > 0:
+            boxes.append((bx, by, min(iw - bx, bw), min(ih - by, bh)))
+    return boxes, raw_faces
+
+
+def _compute_lightweight_pad_score(fa: FrameAnalysis) -> float:
+    """Estimate PAD confidence in <2 MB RAM using skin chrominance, glare, and Laplacian texture."""
+    skin_term = min(1.0, float(fa.quality.get("skin_ratio", 0.0)) / 0.28)
+    glare_term = max(0.0, 1.0 - float(fa.quality.get("specular_ratio", 0.0)) / 0.35)
+    sharp_term = min(1.0, float(fa.quality.get("blur_variance", 0.0)) / 70.0)
+    return round(0.45 * skin_term + 0.30 * glare_term + 0.25 * sharp_term, 4)
 
 
 def _merge_overlapping_boxes(boxes: list[tuple[int, int, int, int]], iou_thresh: float = 0.30) -> list[tuple[int, int, int, int]]:
@@ -290,7 +393,16 @@ def analyze_frame_quality_and_faces(bgr: np.ndarray, rgb: np.ndarray, frame_hash
         )
         boxes = _merge_overlapping_boxes([tuple(map(int, b)) for b in loose_faces])
 
-    # Fallback to MediaPipe neural face detector when Haar misses rotated/glasses faces
+    # Fallback to YuNet / MediaPipe neural face detector when Haar misses rotated/glasses faces
+    if not boxes:
+        y_boxes, _ = _detect_yunet_faces(bgr)
+        if y_boxes:
+            boxes = sorted(
+                [b for b in y_boxes if b[2] >= min_face_dim and b[3] >= min_face_dim],
+                key=lambda b: b[2] * b[3],
+                reverse=True,
+            )
+
     if not boxes:
         landmarker = _get_mediapipe_landmarker()
         if landmarker is not None:
@@ -318,7 +430,7 @@ def analyze_frame_quality_and_faces(bgr: np.ndarray, rgb: np.ndarray, frame_hash
     primary_area = boxes[0][2] * boxes[0][3]
     significant_faces = [b for b in boxes if (b[2] * b[3]) >= primary_area * 0.32]
     if len(significant_faces) > 1:
-        # Cross-check with MediaPipe FaceLandmarker when available to avoid Haar background false positives
+        # Cross-check with MediaPipe or YuNet when available to avoid Haar background false positives
         landmarker = _get_mediapipe_landmarker()
         if landmarker is not None:
             import mediapipe as mp
@@ -338,7 +450,12 @@ def analyze_frame_quality_and_faces(bgr: np.ndarray, rgb: np.ndarray, frame_hash
             else:
                 raise ValueError("multiple_faces_detected: Multiple faces detected in frame. Only one doctor may be in view.")
         else:
-            raise ValueError("multiple_faces_detected: Multiple faces detected in frame. Only one doctor may be in view.")
+            y_boxes, _ = _detect_yunet_faces(bgr)
+            sig_y = [b for b in y_boxes if (b[2] * b[3]) >= primary_area * 0.32]
+            if len(sig_y) == 1:
+                significant_faces = sig_y
+            else:
+                raise ValueError("multiple_faces_detected: Multiple faces detected in frame. Only one doctor may be in view.")
 
     x, y, w, h = significant_faces[0]
     if w < 44 or h < 44:
@@ -460,26 +577,37 @@ def evaluate_pad_and_liveness(
             {"liveness_status": "spoof_suspected", "pad_score": 0.0},
         )
 
-    # 4. MiniFASNet Presentation Attack Detection (evaluated on first & last valid frame)
+    # 4. Presentation Attack Detection (MiniFASNet neural PAD or low-memory optical PAD)
     pad_min = getattr(settings, "FACE_PAD_MIN_SCORE", 0.55)
-    fasnet = _get_fasnet()
     sample_indices = sorted({0, len(analyses) - 1})
-    pad_scores = []
-    pad_flags = []
-    for idx in sample_indices:
-        fa = analyses[idx]
-        is_real, score = fasnet.analyze(img=fa.bgr, facial_area=fa.face_box)
-        pad_flags.append(bool(is_real))
-        pad_scores.append(float(score))
+    if _is_low_memory_mode():
+        # shortcut: TensorFlow+MiniFASNet (~353+ MB) OOMs 512 MB Free containers; upgrade via BIOMETRIC_LOW_MEMORY=False on >=2 GB RAM
+        pad_scores = [_compute_lightweight_pad_score(analyses[idx]) for idx in sample_indices]
+        mean_pad_score = float(np.mean(pad_scores))
+        if mean_pad_score < pad_min:
+            return (
+                False,
+                "spoof_suspected: Low natural facial micro-texture or screen reflection detected.",
+                {"liveness_status": "spoof_suspected", "pad_score": round(mean_pad_score, 4)},
+            )
+    else:
+        fasnet = _get_fasnet()
+        pad_scores = []
+        pad_flags = []
+        for idx in sample_indices:
+            fa = analyses[idx]
+            is_real, score = fasnet.analyze(img=fa.bgr, facial_area=fa.face_box)
+            pad_flags.append(bool(is_real))
+            pad_scores.append(float(score))
 
-    mean_pad_score = float(np.mean(pad_scores))
-    min_pad_votes = max(1, len(pad_flags) - 1) if len(pad_flags) >= 3 else len(pad_flags)
-    if sum(pad_flags) < min_pad_votes or mean_pad_score < pad_min:
-        return (
-            False,
-            "spoof_suspected: Presentation attack detected by anti-spoofing model (print, screen, or mask suspected).",
-            {"liveness_status": "spoof_suspected", "pad_score": round(mean_pad_score, 4)},
-        )
+        mean_pad_score = float(np.mean(pad_scores))
+        min_pad_votes = max(1, len(pad_flags) - 1) if len(pad_flags) >= 3 else len(pad_flags)
+        if sum(pad_flags) < min_pad_votes or mean_pad_score < pad_min:
+            return (
+                False,
+                "spoof_suspected: Presentation attack detected by anti-spoofing model (print, screen, or mask suspected).",
+                {"liveness_status": "spoof_suspected", "pad_score": round(mean_pad_score, 4)},
+            )
 
     # 5. MediaPipe Active Challenge + Multi-Face Cross-Check + 3D Parallax
     landmarker = _get_mediapipe_landmarker()
@@ -620,6 +748,46 @@ def extract_arcface_embedding_from_frame(fa: FrameAnalysis) -> np.ndarray:
     return vec / norm
 
 
+def extract_sface_embedding_from_frame(fa: FrameAnalysis) -> np.ndarray:
+    """Extract a 128-dimensional L2-normalized OpenCV SFace embedding in <80 MB RAM."""
+    import cv2
+
+    recognizer = _get_sface_recognizer()
+    _, yunet_raw = _detect_yunet_faces(fa.bgr)
+    if yunet_raw is not None and len(yunet_raw) > 0:
+        if len(yunet_raw) > 1:
+            ih, iw = fa.bgr.shape[:2]
+            sig_y = [r for r in yunet_raw if float(r[2] * r[3]) >= 0.03 * ih * iw and float(r[14]) >= 0.60]
+            if len(sig_y) > 1:
+                raise ValueError("multiple_faces_detected: Multiple faces detected during embedding alignment.")
+        best_row = max(yunet_raw, key=lambda r: float(r[2] * r[3]))
+        aligned = recognizer.alignCrop(fa.bgr, best_row)
+    else:
+        ih, iw = fa.bgr.shape[:2]
+        x, y, w, h = fa.face_box
+        pad_x, pad_y = int(w * 0.2), int(h * 0.2)
+        x1, y1 = max(0, x - pad_x), max(0, y - pad_y)
+        x2, y2 = min(iw, x + w + pad_x), min(ih, y + h + pad_y)
+        roi = fa.bgr[y1:y2, x1:x2] if (x2 > x1 and y2 > y1) else fa.bgr
+        aligned = cv2.resize(roi, (112, 112), interpolation=cv2.INTER_AREA)
+
+    with _lock:
+        feat = recognizer.feature(aligned)
+    vec = np.array(feat, dtype=np.float64).reshape(-1)
+    if vec.shape[0] != 128:
+        raise ValueError(f"Expected 128-d SFace embedding, got {vec.shape[0]}-d.")
+    norm = np.linalg.norm(vec)
+    if norm <= 0:
+        raise ValueError("Zero-norm facial embedding rejected.")
+    return vec / norm
+
+
+def _extract_active_embedding(fa: FrameAnalysis) -> np.ndarray:
+    if get_active_backend_mode() == "sface":
+        return extract_sface_embedding_from_frame(fa)
+    return extract_arcface_embedding_from_frame(fa)
+
+
 def process_enrollment_frames(
     frames_b64: list[str],
     *,
@@ -651,10 +819,10 @@ def process_enrollment_frames(
     if not passed:
         raise ValueError(msg)
 
-    # Sample up to 3 evenly-spaced frames for ArcFace centroid to keep enrollment fast
+    # Sample up to 3 evenly-spaced frames for face centroid to keep enrollment fast
     step = max(1, len(analyses) // 3)
     sampled = analyses[::step][:3]
-    vectors = [extract_arcface_embedding_from_frame(fa) for fa in sampled]
+    vectors = [_extract_active_embedding(fa) for fa in sampled]
     # Ensure all enrollment captures belong to the same doctor face
     anchor = vectors[0]
     for v in vectors[1:]:
@@ -703,10 +871,11 @@ def verify_1to1_face(
     1:1 face verification strictly against the claimed doctor's registered 512-d ArcFace template.
     Never exposes embeddings or numeric similarity scores in external APIs.
     """
-    if len(stored_embedding) != 512:
+    expected_dim = get_expected_embedding_dim()
+    if len(stored_embedding) != expected_dim:
         return (
             False,
-            "template_upgrade_required: Enrolled template format is incompatible with ArcFace 512-d; authorized re-enrollment required.",
+            f"template_upgrade_required: Enrolled template format is incompatible with {get_active_model_name()} {expected_dim}-d; authorized re-enrollment required.",
             {"liveness_status": "not_checked", "verification_status": "failed"},
         )
 
@@ -762,10 +931,10 @@ def verify_1to1_face(
     sampled = analyses[::step][:3]
     sim_threshold = getattr(settings, "FACE_ARC_SIMILARITY_THRESHOLD", 0.38)
     similarities = []
-    # Check 2 spaced frames first; skip the 3rd ArcFace pass unless tie-breaker is needed
+    # Check 2 spaced frames first; skip the 3rd pass unless tie-breaker is needed
     for fa in sampled[:2]:
         try:
-            cand = extract_arcface_embedding_from_frame(fa)
+            cand = _extract_active_embedding(fa)
             similarities.append(float(np.dot(stored_vec, cand)))
         except ValueError as exc:
             return False, str(exc), {**live_metrics, "verification_status": "failed"}
@@ -773,7 +942,7 @@ def verify_1to1_face(
     passing_first_two = sum(1 for s in similarities if s >= sim_threshold)
     if len(sampled) >= 3 and passing_first_two == 1:
         try:
-            cand = extract_arcface_embedding_from_frame(sampled[2])
+            cand = _extract_active_embedding(sampled[2])
             similarities.append(float(np.dot(stored_vec, cand)))
         except ValueError as exc:
             return False, str(exc), {**live_metrics, "verification_status": "failed"}

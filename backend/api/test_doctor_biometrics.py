@@ -642,3 +642,97 @@ class DoctorFaceEndpointSecurityTests(TestCase):
         self.assertEqual(visits[0]["prescriptions"][0]["drug"], "Salbutamol")
         docs = dash_res.data["documents"]
         self.assertTrue(any(d["title"] == "Chest X-Ray" for d in docs))
+
+
+@override_settings(IS_LOW_MEMORY_ENV=True, FACE_RECOGNITION_BACKEND="sface")
+class LowMemorySFaceBiometricTests(TestCase):
+    """Verify Render 512 MB low-memory mode uses OpenCV SFace 128-d and never invokes DeepFace/TensorFlow."""
+
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+        self.doc_user, self.doc = make_doctor(username="sface_doc", is_verified=True)
+        self.doc.licence_verified = True
+        self.doc.save(update_fields=["licence_verified"])
+        self.sample_frames = [
+            _bgr_to_b64(_draw_synthetic_face_bgr(seed=40 + i, brightness_scale=0.96 + i * 0.04))
+            for i in range(4)
+        ]
+
+    def test_sface_enrollment_verify_and_diagnostic_skip_tensorflow_and_deepface(self):
+        from django.contrib.auth.models import User
+        from api.biometric_service import process_enrollment_frames
+
+        with patch("api.biometric_service._get_fasnet") as mock_fasnet, \
+             patch("api.biometric_service._ensure_arcface") as mock_arcface, \
+             patch("api.biometric_service._get_mediapipe_landmarker") as mock_mp:
+            mock_mp.return_value = None
+
+            step1 = self.client.post(
+                reverse("doctor-password-login"),
+                {"doctor_id": self.doc_user.email, "password": "TestPass123!"},
+                format="json",
+            )
+            self.assertEqual(step1.status_code, status.HTTP_200_OK)
+            self.assertFalse(step1.data["face_enrolled"])
+
+            enr = self.client.post(
+                reverse("doctor-face-enroll-v2"),
+                {
+                    "pending_token": step1.data["pending_token"],
+                    "challenge_nonce": step1.data["challenge_nonce"],
+                    "consent": True,
+                    "frames": self.sample_frames,
+                },
+                format="json",
+            )
+            self.assertEqual(enr.status_code, status.HTTP_200_OK)
+            self.assertTrue(enr.data["face_verified"])
+
+            profile = DoctorBiometricProfile.objects.get(doctor=self.doc)
+            self.assertEqual(profile.model_name, "SFace")
+            self.assertEqual(profile.embedding_dim, 128)
+
+            # Second login -> 1:1 SFace verification passes
+            step1_b = self.client.post(
+                reverse("doctor-password-login"),
+                {"doctor_id": self.doc_user.email, "password": "TestPass123!"},
+                format="json",
+            )
+            self.assertEqual(step1_b.status_code, status.HTTP_200_OK)
+            self.assertTrue(step1_b.data["face_enrolled"])
+
+            ver = self.client.post(
+                reverse("doctor-face-verify-v2"),
+                {
+                    "pending_token": step1_b.data["pending_token"],
+                    "challenge_nonce": step1_b.data["challenge_nonce"],
+                    "frames": self.sample_frames,
+                },
+                format="json",
+            )
+            self.assertEqual(ver.status_code, status.HTTP_200_OK)
+            self.assertTrue(ver.data["face_verified"])
+
+            # Dimension mismatch (e.g. old 512-d ArcFace template while running SFace) triggers upgrade prompt
+            ok_dim, msg_dim, _ = verify_1to1_face(_unit_vec_512(0), self.sample_frames)
+            self.assertFalse(ok_dim)
+            self.assertIn("template_upgrade_required", msg_dim)
+
+            # Admin diagnostic reports sface_128_loaded without loading Fasnet or ArcFace
+            admin_user = User.objects.create_superuser("bio_diag_admin", "diag@example.com", "AdminPass123!")
+            admin_client = APIClient()
+            admin_client.force_authenticate(user=admin_user)
+            diag = admin_client.get(reverse("doctor-face-diagnostic"))
+            self.assertEqual(diag.status_code, status.HTTP_200_OK)
+            self.assertEqual(diag.data["backend_mode"], "sface")
+            self.assertTrue(diag.data["low_memory_mode"])
+            self.assertTrue(diag.data["sface_128_loaded"])
+            self.assertTrue(diag.data["yunet_loaded"])
+
+            # Confirm direct call also returns 128-d vector cleanly
+            vec, _ = process_enrollment_frames(self.sample_frames)
+            self.assertEqual(len(vec), 128)
+
+            mock_fasnet.assert_not_called()
+            mock_arcface.assert_not_called()

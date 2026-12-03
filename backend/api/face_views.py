@@ -38,6 +38,8 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .biometric_service import (
+    get_active_model_name,
+    get_expected_embedding_dim,
     process_enrollment_frames,
     trigger_background_warmup,
     verify_1to1_face,
@@ -224,7 +226,7 @@ def _check_is_active_arcface_enrolled(doctor: Doctor, profile: DoctorBiometricPr
     return bool(
         profile.enrollment_status == DoctorBiometricProfile.ENROLL_ENROLLED
         and profile.consent_status == DoctorBiometricProfile.CONSENT_GRANTED
-        and profile.embedding_dim == 512
+        and profile.embedding_dim == get_expected_embedding_dim()
         and bytes(profile.encrypted_embedding)
     )
 
@@ -656,8 +658,9 @@ class DoctorFaceEnrollView(APIView):
             return Response({"detail": friendly, "status_code": code}, status=status.HTTP_400_BAD_REQUEST)
 
         now = timezone.now()
+        model_name = get_active_model_name()
         with transaction.atomic():
-            profile.set_embedding(embedding, model_name="ArcFace")
+            profile.set_embedding(embedding, model_name=model_name)
             profile.enrollment_status = DoctorBiometricProfile.ENROLL_ENROLLED
             profile.consent_status = DoctorBiometricProfile.CONSENT_GRANTED
             profile.consent_given_at = now
@@ -778,8 +781,9 @@ class DoctorFaceReEnrollView(APIView):
             return Response({"detail": friendly, "status_code": code}, status=status.HTTP_400_BAD_REQUEST)
 
         now = timezone.now()
+        model_name = get_active_model_name()
         with transaction.atomic():
-            profile.set_embedding(embedding, model_name="ArcFace")
+            profile.set_embedding(embedding, model_name=model_name)
             profile.enrollment_status = DoctorBiometricProfile.ENROLL_ENROLLED
             profile.consent_status = DoctorBiometricProfile.CONSENT_GRANTED
             profile.consent_given_at = now
@@ -1215,17 +1219,37 @@ class DoctorFaceDiagnosticView(APIView):
     permission_classes = [IsAdminUser]
 
     def get(self, request):
-        from .biometric_service import _ensure_arcface, _get_fasnet, _get_haar_cascade, _get_mediapipe_landmarker
+        from .biometric_service import (
+            _ensure_arcface,
+            _get_fasnet,
+            _get_haar_cascade,
+            _get_mediapipe_landmarker,
+            _get_sface_recognizer,
+            _get_yunet_detector,
+            _is_low_memory_mode,
+            get_active_backend_mode,
+        )
 
         info = {
+            "backend_mode": get_active_backend_mode(),
+            "low_memory_mode": _is_low_memory_mode(),
             "opencv_cascade_loaded": _get_haar_cascade() is not None,
-            "mediapipe_loaded": _get_mediapipe_landmarker() is not None,
-            "fasnet_pad_loaded": _get_fasnet() is not None,
+            "yunet_loaded": _get_yunet_detector() is not None,
         }
         try:
-            _ensure_arcface()
-            info["arcface_512_loaded"] = True
+            _get_sface_recognizer()
+            info["sface_128_loaded"] = True
         except Exception as exc:
-            info["arcface_512_loaded"] = False
-            info["arcface_error"] = str(exc)
+            info["sface_128_loaded"] = False
+            info["sface_error"] = str(exc)
+
+        if not _is_low_memory_mode():
+            info["mediapipe_loaded"] = _get_mediapipe_landmarker() is not None
+            info["fasnet_pad_loaded"] = _get_fasnet() is not None
+            try:
+                _ensure_arcface()
+                info["arcface_512_loaded"] = True
+            except Exception as exc:
+                info["arcface_512_loaded"] = False
+                info["arcface_error"] = str(exc)
         return Response(info, status=status.HTTP_200_OK)

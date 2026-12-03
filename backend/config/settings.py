@@ -258,7 +258,15 @@ FACE_MAX_ATTEMPTS = config('FACE_MAX_ATTEMPTS', default=5, cast=int)
 FACE_PROGRESSIVE_DELAY_BASE_SECONDS = config('FACE_PROGRESSIVE_DELAY_BASE_SECONDS', default=2, cast=int)
 FACE_PENDING_TOKEN_TTL_MINUTES = config('FACE_PENDING_TOKEN_TTL_MINUTES', default=10, cast=int)
 FACE_LIVENESS_PIXEL_DIFF_THRESHOLD = config('FACE_LIVENESS_PIXEL_DIFF_THRESHOLD', default=0.4, cast=float)
-FACE_RECOGNITION_BACKEND = config('FACE_RECOGNITION_BACKEND', default='arcface')
+IS_LOW_MEMORY_ENV = config(
+    'BIOMETRIC_LOW_MEMORY',
+    default=(os.environ.get('RENDER', '').lower() == 'true'),
+    cast=bool,
+)
+FACE_RECOGNITION_BACKEND = config(
+    'FACE_RECOGNITION_BACKEND',
+    default=('sface' if IS_LOW_MEMORY_ENV else 'arcface'),
+)
 ENABLE_MEDIAPIPE = config('ENABLE_MEDIAPIPE', default=True, cast=bool)
 BIOMETRIC_RETENTION_DAYS = config('BIOMETRIC_RETENTION_DAYS', default=365, cast=int)
 DEEPFACE_HOME = config('DEEPFACE_HOME', default=str(BASE_DIR))
