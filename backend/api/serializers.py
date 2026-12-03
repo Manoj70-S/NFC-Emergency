@@ -1349,6 +1349,76 @@ class AllergySerializer(serializers.ModelSerializer):
         return None
 
 
+_EMPTY_ALLERGY_TOKENS = {"", "none", "none reported", "no known allergies", "nka", "n/a", "nil"}
+
+
+def collect_patient_allergies(patient: Patient, include_pending: bool = True) -> list[dict]:
+    """Return deduplicated allergies across structured entries, uploaded reports, and medical records."""
+    structured_qs = (
+        patient.structured_allergies.exclude(status=Allergy.STATUS_REJECTED)
+        if include_pending
+        else patient.structured_allergies.filter(status=Allergy.STATUS_CONFIRMED)
+    )
+    items = list(AllergySerializer(structured_qs, many=True).data)
+    seen_lower = {
+        str(entry.get("name", "")).strip().lower()
+        for entry in items
+        if entry.get("name")
+    }
+    rejected_lower = {
+        str(n).strip().lower()
+        for n in patient.structured_allergies.filter(status=Allergy.STATUS_REJECTED).values_list("name", flat=True)
+        if n
+    }
+
+    def _append_unstructured(raw_name, *, entry_id: str, source: str, source_label: str, entry_status: str, doc=None):
+        clean_name = str(raw_name or "").strip()
+        key = clean_name.lower()
+        if key in _EMPTY_ALLERGY_TOKENS or key in seen_lower or key in rejected_lower:
+            return
+        seen_lower.add(key)
+        dt = (doc.verified_at or doc.uploaded_at) if doc else None
+        items.append(
+            {
+                "id": entry_id,
+                "name": clean_name,
+                "source": source,
+                "source_label": source_label,
+                "status": entry_status,
+                "document_id": doc.id if doc else None,
+                "document_title": (doc.title or doc.doc_type) if doc else "Patient Medical Record",
+                "added_at": dt.isoformat() if dt else None,
+            }
+        )
+
+    for doc in patient.uploaded_documents.all():
+        candidates = list(doc.detected_allergies or [])
+        if isinstance(doc.extraction_json, dict) and isinstance(doc.extraction_json.get("allergies"), list):
+            candidates.extend(doc.extraction_json["allergies"])
+        doc_status = doc.verification_status or "needs review"
+        doc_source_label = "document-verified" if doc_status == "document-verified" else "document-detected"
+        for idx, raw_name in enumerate(candidates):
+            _append_unstructured(
+                raw_name,
+                entry_id=f"doc-{doc.id}-{idx}",
+                source=Allergy.SOURCE_DOCUMENT,
+                source_label=doc_source_label,
+                entry_status=doc_status,
+                doc=doc,
+            )
+
+    for idx, raw_name in enumerate(_collect_record_field(patient, "allergies").split(",")):
+        _append_unstructured(
+            raw_name,
+            entry_id=f"rec-{idx}",
+            source="self-reported",
+            source_label="self-reported",
+            entry_status="self-reported",
+        )
+
+    return items
+
+
 class PendingChangeSerializer(serializers.ModelSerializer):
     document_id = serializers.IntegerField(source="document.id", read_only=True, allow_null=True)
     document_title = serializers.SerializerMethodField()

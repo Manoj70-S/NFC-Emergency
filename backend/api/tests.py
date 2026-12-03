@@ -2788,6 +2788,75 @@ class SequentialNfcIdTests(TestCase):
         self.assertIn("Blood Group B+", chat_res.data["reply"])
         self.assertTrue(post_mock.called)
 
+    def test_doctor_chart_includes_medical_record_vitals_and_document_allergies(self):
+        from unittest.mock import MagicMock, patch
+        from rest_framework_simplejwt.tokens import RefreshToken
+        from api.models import Allergy, MedicalRecord, Patient, PatientDocument
+
+        u1 = User.objects.create_user(
+            username="seq_pat_doc_merge", password="x", first_name="Ramesh", last_name="Kumar", email="rm_merge@example.com"
+        )
+        p1 = Patient.objects.create(
+            user=u1, blood_group="B+", height_cm=186, weight_kg=86, phone="+91-9999999999"
+        )
+        MedicalRecord.objects.create(
+            patient=p1,
+            conditions="Hypertension",
+            allergies="Penicillin, Latex",
+            medications="Amlodipine 5mg",
+            past_surgeries="Appendectomy",
+        )
+        PatientDocument.objects.create(
+            patient=p1,
+            title="Allergy Report",
+            doc_type="lab_report",
+            file_type="application/pdf",
+            verification_status="needs review",
+            detected_allergies=["Penicillin / Beta-lactams", "Latex"],
+        )
+        Allergy.objects.create(
+            patient=p1, name="Sulfa", source=Allergy.SOURCE_DOCUMENT, status=Allergy.STATUS_CONFIRMED
+        )
+        Allergy.objects.create(
+            patient=p1, name="Latex", source=Allergy.SOURCE_DOCTOR, status=Allergy.STATUS_REJECTED
+        )
+
+        doc_user, doc = make_doctor(username="seq_doc_merge", is_verified=True)
+        doc.licence_verified = True
+        doc.save(update_fields=["licence_verified"])
+        refresh = RefreshToken.for_user(doc_user)
+        refresh["face_verified"] = True
+        doc_client = APIClient()
+        doc_client.credentials(HTTP_AUTHORIZATION=f"Bearer {str(refresh.access_token)}")
+
+        open_res = doc_client.get(reverse("doctor-patient-access", args=[p1.nfc_id]) + "?purpose=treatment")
+        self.assertEqual(open_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(open_res.data["patient"]["height_cm"], 186.0)
+        self.assertEqual(open_res.data["patient"]["weight_kg"], 86.0)
+
+        names = [a["name"] for a in open_res.data["allergies"]]
+        self.assertIn("Sulfa", names)
+        self.assertIn("Penicillin / Beta-lactams", names)
+        self.assertIn("Penicillin", names)
+        self.assertNotIn("Latex", names)
+        self.assertEqual(len(open_res.data["medical_records"]), 1)
+        self.assertEqual(open_res.data["medical_records"][0]["conditions"], "Hypertension")
+
+        mock_nim_resp = MagicMock()
+        mock_nim_resp.status_code = 200
+        mock_nim_resp.json.return_value = {"choices": [{"message": {"content": "Summary ready."}}]}
+        with patch.dict("os.environ", {"NIM_API_KEY": "nvapi-test-key-123"}), \
+             patch("api.nim_service.requests.post", return_value=mock_nim_resp) as post_mock:
+            chat_res = doc_client.post(
+                reverse("doctor-patient-ai-chat", args=[p1.nfc_id]),
+                {"message": "Check allergies and history", "history": []},
+                format="json",
+            )
+        self.assertEqual(chat_res.status_code, status.HTTP_200_OK)
+        sent_text = str(post_mock.call_args.kwargs.get("json") or post_mock.call_args)
+        self.assertIn("Penicillin / Beta-lactams", sent_text)
+        self.assertIn("Hypertension", sent_text)
+
 
 
 

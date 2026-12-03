@@ -142,10 +142,17 @@ async function attemptTokenRefresh() {
 
 export function getAuthenticatedDownloadUrl(url) {
   if (!url) return '#';
+  let targetUrl = url;
+  if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) {
+    const base = API_BASE.replace(/\/api\/?$/, '');
+    if (base) {
+      targetUrl = `${base}${targetUrl.startsWith('/') ? '' : '/'}${targetUrl}`;
+    }
+  }
   const token = getAuthToken();
-  const separator = url.includes('?') ? '&' : '?';
+  const separator = targetUrl.includes('?') ? '&' : '?';
   const deviceId = getDeviceId();
-  let finalUrl = token ? `${url}${separator}token=${encodeURIComponent(token)}` : url;
+  let finalUrl = token ? `${targetUrl}${separator}token=${encodeURIComponent(token)}` : targetUrl;
   if (deviceId && token) {
     finalUrl += `&device_id=${encodeURIComponent(deviceId)}`;
   }

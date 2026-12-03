@@ -114,6 +114,7 @@ from .serializers import (
     PatientDocumentSerializer,
     ClinicalVisitSerializer,
     AllergySerializer,
+    collect_patient_allergies,
     PendingChangeSerializer,
     PatientAccessHistorySerializer,
     VerificationCheckSerializer,
@@ -3190,7 +3191,8 @@ class DoctorPatientAccessView(APIView):
         visits_qs = patient.clinical_visits.select_related("doctor__user", "verification_check", "visit_bill").prefetch_related("prescriptions", "visit_bill__items").all()
         visits_data = DoctorVisitSerializer(visits_qs[:10], many=True).data
         docs_qs = patient.uploaded_documents.all()
-        allergies_qs = patient.structured_allergies.exclude(status=Allergy.STATUS_REJECTED)
+        allergies_data = collect_patient_allergies(patient, include_pending=True)
+        records_qs = patient.medical_records.all()
 
         payload = {
             "session": {
@@ -3209,6 +3211,10 @@ class DoctorPatientAccessView(APIView):
                 "blood_group": patient.blood_group,
                 "blood_group_verified": patient.blood_group_verified,
                 "blood_group_verification_status": patient.blood_group_verification_status,
+                "height_cm": float(patient.height_cm) if patient.height_cm is not None else None,
+                "height_verification_status": patient.height_verification_status,
+                "weight_kg": float(patient.weight_kg) if patient.weight_kg is not None else None,
+                "weight_verification_status": patient.weight_verification_status,
                 "dob": patient.dob,
                 "gender": patient.gender,
                 "identification_marks": patient.identification_marks,
@@ -3221,7 +3227,8 @@ class DoctorPatientAccessView(APIView):
                 many=True,
                 context={"tag_token": patient.tag_token},
             ).data,
-            "allergies": AllergySerializer(allergies_qs, many=True).data,
+            "allergies": allergies_data,
+            "medical_records": MedicalRecordSerializer(records_qs, many=True).data,
             "price_list": getattr(settings, "DOCTOR_BILLING_PRICE_LIST", {}),
             "clinical_options": {
                 "consultations": [{"code": it["code"], "label": it["label"]} for it in get_hospital_fixed_tariff().get("doctor", [])],
@@ -3271,6 +3278,9 @@ class DoctorPatientChatView(APIView):
                 "title": d.title,
                 "doc_type": d.doc_type,
                 "status": d.verification_status,
+                "detected_allergies": d.detected_allergies or [],
+                "detected_medications": d.detected_medications or [],
+                "highlighted_diseases": d.highlighted_diseases or [],
                 "ai_summary": d.ai_summary,
                 "extracted_text": (d.extracted_text or "")[:600],
             }
@@ -3278,8 +3288,8 @@ class DoctorPatientChatView(APIView):
         ]
 
         allergies = [
-            f"{a.name} ({a.status})"
-            for a in patient.structured_allergies.exclude(status=Allergy.STATUS_REJECTED)
+            f"{a['name']} ({a['source_label']}, {a['status']})"
+            for a in collect_patient_allergies(patient, include_pending=True)
         ]
 
         admissions = [
@@ -3308,6 +3318,7 @@ class DoctorPatientChatView(APIView):
             "identification_marks": patient.identification_marks,
             "appearance_notes": patient.appearance_notes,
             "allergies": allergies,
+            "medical_records": MedicalRecordSerializer(patient.medical_records.all()[:10], many=True).data,
             "clinical_visits": visits,
             "medical_reports": documents,
             "admissions": admissions,

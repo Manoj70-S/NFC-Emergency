@@ -9,6 +9,11 @@ pip install -r requirements.txt
 python manage.py collectstatic --no-input
 python manage.py migrate
 
+if ! python manage.py shell -c "import sys; from api.models import Patient; sys.exit(0 if Patient.objects.exists() else 1)"; then
+  echo "Database has no patients; seeding demo HealthTag fixtures..."
+  python manage.py seed_dev_data --force
+fi
+
 if [ ! -f "$PWD/.deepface/weights/face_recognition_sface_2021dec.onnx" ]; then
   echo "Downloading OpenCV SFace model..."
   curl -L -o "$PWD/.deepface/weights/face_recognition_sface_2021dec.onnx" https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx

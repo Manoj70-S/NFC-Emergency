@@ -665,6 +665,16 @@ export default function DoctorDashboard() {
                         <Badge variant={patientChart.patient?.blood_group_verification_status === 'document-verified' ? 'success' : 'warning'} size="sm">
                           {patientChart.patient?.blood_group_verification_status || 'self-reported'}
                         </Badge>
+                        {patientChart.patient?.height_cm != null && (
+                          <Badge variant="neutral" size="sm">
+                            Height: {patientChart.patient.height_cm} cm ({patientChart.patient.height_verification_status || 'self-reported'})
+                          </Badge>
+                        )}
+                        {patientChart.patient?.weight_kg != null && (
+                          <Badge variant="neutral" size="sm">
+                            Weight: {patientChart.patient.weight_kg} kg ({patientChart.patient.weight_verification_status || 'self-reported'})
+                          </Badge>
+                        )}
                       </div>
                     </div>
                   </CardContent>
@@ -714,12 +724,44 @@ export default function DoctorDashboard() {
                     ) : (
                       <div style={{ display: 'grid', gap: '8px' }}>
                         {patientChart.allergies.map((alg) => (
-                          <div key={alg.id} style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-                            <strong>{alg.name}</strong>
+                          <div key={alg.id} style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                            <div>
+                              <strong>{alg.name}</strong>
+                              {alg.document_title && (
+                                <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>
+                                  Source: {alg.document_title}
+                                </div>
+                              )}
+                            </div>
                             <div style={{ display: 'flex', gap: '6px' }}>
-                              <Badge variant={alg.source_label === 'document-verified' ? 'success' : 'primary'} size="sm">{alg.source_label}</Badge>
+                              <Badge variant={alg.source_label === 'document-verified' ? 'success' : alg.source_label === 'self-reported' ? 'neutral' : 'primary'} size="sm">{alg.source_label}</Badge>
                               <Badge variant={alg.status === 'confirmed' ? 'success' : 'warning'} size="sm">{alg.status}</Badge>
                             </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardHeader>
+                    <CardTitle as="h3" icon={FileText}>
+                      Patient-Reported Medical History ({patientChart.medical_records?.length || 0})
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    {(!patientChart.medical_records || patientChart.medical_records.length === 0) ? (
+                      <p style={{ margin: 0, color: 'var(--color-text-muted)' }}>No patient-reported medical records found.</p>
+                    ) : (
+                      <div style={{ display: 'grid', gap: '10px' }}>
+                        {patientChart.medical_records.map((rec) => (
+                          <div key={rec.id} style={{ padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--color-border)', display: 'grid', gap: '4px', fontSize: '13px' }}>
+                            {rec.conditions && <div><strong>Conditions:</strong> {rec.conditions}</div>}
+                            {rec.allergies && <div><strong>Allergies:</strong> <span style={{ color: '#dc2626', fontWeight: 600 }}>{rec.allergies}</span></div>}
+                            {rec.medications && <div><strong>Medications:</strong> {rec.medications}</div>}
+                            {rec.past_surgeries && <div><strong>Past Surgeries:</strong> {rec.past_surgeries}</div>}
+                            {rec.notes && <div style={{ color: 'var(--color-text-muted)' }}><strong>Notes:</strong> {rec.notes}</div>}
                           </div>
                         ))}
                       </div>
@@ -793,21 +835,47 @@ export default function DoctorDashboard() {
                   ) : (
                     <div style={{ display: 'grid', gap: '10px' }}>
                       {patientChart.scanned_documents.map((doc) => (
-                        <div key={doc.id} style={{ padding: '12px', borderRadius: '10px', border: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-                          <div>
-                            <strong>{doc.title || doc.file_name}</strong>
-                            <div style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
-                              Source: {doc.doc_type} &bull; Date: {new Date(doc.verified_at || doc.uploaded_at).toLocaleDateString()}
+                        <div key={doc.id} style={{ padding: '12px', borderRadius: '10px', border: '1px solid var(--color-border)', display: 'grid', gap: '8px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                            <div>
+                              <strong>{doc.title || doc.file_name}</strong>
+                              <div style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>
+                                Source: {doc.doc_type} &bull; Date: {new Date(doc.verified_at || doc.uploaded_at).toLocaleDateString()}
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                              <Badge variant={doc.verification_status === 'document-verified' ? 'success' : 'warning'} size="sm">
+                                {doc.verification_status}
+                              </Badge>
+                              <a href={getAuthenticatedDownloadUrl(doc.download_url)} target="_blank" rel="noreferrer" className="ui-btn ui-btn--outline ui-btn--sm">
+                                <ExternalLink size={13} /> Open
+                              </a>
                             </div>
                           </div>
-                          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                            <Badge variant={doc.verification_status === 'document-verified' ? 'success' : 'warning'} size="sm">
-                              {doc.verification_status}
-                            </Badge>
-                            <a href={getAuthenticatedDownloadUrl(doc.download_url)} target="_blank" rel="noreferrer" className="ui-btn ui-btn--outline ui-btn--sm">
-                              <ExternalLink size={13} /> Open
-                            </a>
-                          </div>
+                          {(doc.detected_allergies?.length > 0 || doc.highlighted_diseases?.length > 0 || doc.detected_medications?.length > 0) && (
+                            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', fontSize: '12px' }}>
+                              {doc.detected_allergies?.length > 0 && (
+                                <Badge variant="danger" size="sm">
+                                  Allergies: {doc.detected_allergies.join(', ')}
+                                </Badge>
+                              )}
+                              {doc.highlighted_diseases?.length > 0 && (
+                                <Badge variant="warning" size="sm">
+                                  Conditions: {doc.highlighted_diseases.join(', ')}
+                                </Badge>
+                              )}
+                              {doc.detected_medications?.length > 0 && (
+                                <Badge variant="neutral" size="sm">
+                                  Medications: {doc.detected_medications.join(', ')}
+                                </Badge>
+                              )}
+                            </div>
+                          )}
+                          {doc.ai_summary && (
+                            <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', background: 'var(--color-bg-subtle)', padding: '8px 10px', borderRadius: '6px' }}>
+                              {doc.ai_summary}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
