@@ -2998,6 +2998,15 @@ class TwilioMaskedCallTests(TestCase):
         self.assertEqual(hook_resp.status_code, status.HTTP_200_OK)
         self.assertIn("<Number>+917022073579</Number>", hook_resp.content.decode())
 
+        # WhatsApp redirect opens the real emergency contact number while Call/SMS keep proxy
+        wa_resp = APIClient().get(
+            reverse("public-whatsapp-redirect", kwargs={"tag_token": self.patient.tag_token})
+            + "?lat=12.927&lng=77.5266"
+        )
+        self.assertEqual(wa_resp.status_code, status.HTTP_302_FOUND)
+        self.assertTrue(wa_resp["Location"].startswith("https://wa.me/917022073579?text="))
+        self.assertIn("12.927", wa_resp["Location"])
+
 
 
 

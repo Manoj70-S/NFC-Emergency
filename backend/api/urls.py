@@ -42,6 +42,7 @@ from .views import (
     PublicTagLocationView,
     PublicMaskedCallView,
     PublicVoiceTokenView,
+    PublicWhatsAppRedirectView,
     TwilioVoiceWebhookView,
     RegenTokenView,
     RegisterView,
@@ -149,6 +150,11 @@ urlpatterns = [
         "public/<str:tag_token>/voice-token/",
         PublicVoiceTokenView.as_view(),
         name="public-voice-token",
+    ),
+    path(
+        "public/<str:tag_token>/whatsapp/",
+        PublicWhatsAppRedirectView.as_view(),
+        name="public-whatsapp-redirect",
     ),
     path(
         "telephony/twilio/voice/",

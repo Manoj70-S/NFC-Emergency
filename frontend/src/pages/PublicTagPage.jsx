@@ -557,8 +557,9 @@ export default function PublicTagPage() {
   const handleShareGps = (channel) => {
     const contact = patient?.emergency_contacts?.[0];
     if (!contact?.phone) return;
-    const phoneDigits = contact.phone.replace(/\D/g, '');
-    const cleanSms = contact.phone.replace(/[^\d+]/g, '');
+    const proxy = parseProxyPhone(contact.phone);
+    const smsRaw = proxy ? proxy.virtualNumber : contact.phone;
+    const cleanSms = smsRaw.replace(/[^\d+]/g, '');
 
     const mapsUrl = gpsCoords
       ? `https://maps.google.com/?q=${gpsCoords.latitude},${gpsCoords.longitude}`
@@ -567,7 +568,10 @@ export default function PublicTagPage() {
     const alertText = `EMERGENCY ALERT: This HealthTag was scanned. Patient may need immediate assistance.\n\n📍 Live GPS Location:\n${mapsUrl}\n\n🏥 Emergency Medical Card:\n${window.location.href}`;
 
     if (channel === 'whatsapp') {
-      window.open(`https://wa.me/${phoneDigits}?text=${encodeURIComponent(alertText)}`, '_blank');
+      const gpsQuery = gpsCoords
+        ? `?lat=${encodeURIComponent(gpsCoords.latitude)}&lng=${encodeURIComponent(gpsCoords.longitude)}`
+        : '';
+      window.open(`${API_BASE}/public/${token}/whatsapp/${gpsQuery}`, '_blank', 'noopener,noreferrer');
       setGpsSentNotice('Opening WhatsApp with pre-filled live location...');
     } else if (channel === 'sms') {
       const isApple = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent) && !window.MSStream;

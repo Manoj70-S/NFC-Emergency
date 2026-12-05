@@ -572,6 +572,60 @@ class PublicVoiceTokenView(APIView):
         return Response({"token": token_str, "virtual_number": from_num})
 
 
+class PublicWhatsAppRedirectView(APIView):
+    """GET /api/public/<tag_token>/whatsapp/ — Redirects to wa.me/<real_primary_contact> with live alert text."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request, tag_token: str):
+        from urllib.parse import quote
+        from django.http import HttpResponseRedirect
+        from django_ratelimit.core import is_ratelimited
+        from rest_framework.exceptions import Throttled
+
+        if is_ratelimited(request=request, group="public_whatsapp_redirect", key="ip", rate="10/m", method="GET", increment=True):
+            raise Throttled(detail="Too many requests. Please wait a minute.")
+
+        try:
+            patient = resolve_patient_by_tag_token(tag_token)
+        except Patient.DoesNotExist:
+            raise Http404("Invalid or revoked HealthTag.")
+
+        if not patient.is_tag_active:
+            return Response({"detail": "This HealthTag is paused by the patient."}, status=status.HTTP_403_FORBIDDEN)
+
+        contacts = _resolve_contacts_list(patient, include_names=False)
+        if not contacts:
+            return Response({"detail": "No emergency contact configured."}, status=status.HTTP_404_NOT_FOUND)
+
+        real_e164 = _normalize_e164(contacts[0].get("phone", ""))
+        if not real_e164:
+            return Response({"detail": "Primary contact phone is not valid for WhatsApp."}, status=status.HTTP_400_BAD_REQUEST)
+        wa_digits = real_e164.lstrip("+")
+
+        frontend_base = (getattr(settings, "FRONTEND_URL", "https://nfc-emergency.vercel.app") or "").rstrip("/")
+        card_url = f"{frontend_base}/t/{tag_token}"
+        maps_url = card_url
+        raw_lat = request.GET.get("lat")
+        raw_lng = request.GET.get("lng")
+        if raw_lat is not None and raw_lng is not None:
+            try:
+                lat_val = float(raw_lat)
+                lng_val = float(raw_lng)
+                if -90 <= lat_val <= 90 and -180 <= lng_val <= 180:
+                    maps_url = f"https://maps.google.com/?q={lat_val},{lng_val}"
+            except (TypeError, ValueError):
+                pass
+
+        alert_text = (
+            "EMERGENCY ALERT: This HealthTag was scanned. Patient may need immediate assistance.\n\n"
+            f"📍 Live GPS Location:\n{maps_url}\n\n"
+            f"🏥 Emergency Medical Card:\n{card_url}"
+        )
+        return HttpResponseRedirect(f"https://wa.me/{wa_digits}?text={quote(alert_text)}")
+
+
 class TwilioVoiceWebhookView(APIView):
     """POST /api/telephony/twilio/voice/ — TwiML webhook bridging masked calls to real contact."""
 
