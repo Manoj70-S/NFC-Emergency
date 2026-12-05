@@ -2973,6 +2973,7 @@ class TwilioMaskedCallTests(TestCase):
     )
     def test_voice_token_and_webrtc_pincode_routing(self):
         import jwt
+        from unittest.mock import MagicMock, patch
 
         tag_resp = APIClient().get(reverse("public-tag", kwargs={"tag_token": self.patient.tag_token}))
         pin = tag_resp.data["emergency_contacts"][0]["phone"].split(",,")[1].rstrip("#")
@@ -3006,6 +3007,23 @@ class TwilioMaskedCallTests(TestCase):
         self.assertEqual(wa_resp.status_code, status.HTTP_302_FOUND)
         self.assertTrue(wa_resp["Location"].startswith("https://wa.me/917022073579?text="))
         self.assertIn("12.927", wa_resp["Location"])
+
+        # Virtual SMS sends GPS alert FROM Twilio virtual number TO real emergency contact
+        mock_sms = MagicMock()
+        mock_sms.status_code = 201
+        mock_sms.json.return_value = {"sid": "SM_TEST_123"}
+        with patch("requests.post", return_value=mock_sms) as sms_post:
+            sms_resp = APIClient().post(
+                reverse("public-send-sms", kwargs={"tag_token": self.patient.tag_token}),
+                {"latitude": 12.927, "longitude": 77.5266},
+                format="json",
+            )
+        self.assertEqual(sms_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(sms_resp.data["virtual_number"], "+16575347125")
+        self.assertNotIn("7022073579", str(sms_resp.data))
+        self.assertEqual(sms_post.call_args.kwargs["data"]["From"], "+16575347125")
+        self.assertEqual(sms_post.call_args.kwargs["data"]["To"], "+917022073579")
+        self.assertIn("https://maps.google.com/?q=12.927,77.5266", sms_post.call_args.kwargs["data"]["Body"])
 
 
 

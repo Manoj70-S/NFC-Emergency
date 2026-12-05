@@ -328,31 +328,45 @@ class PublicTagLocationView(APIView):
         })
 
 
+def _send_twilio_sms(to_phone: str, message: str) -> tuple[bool, str]:
+    """Send SMS via Twilio Messages API using the configured virtual number; returns (ok, err_detail)."""
+    import requests
+    from django.conf import settings
+
+    sid = (getattr(settings, "TWILIO_ACCOUNT_SID", "") or "").strip()
+    token = (getattr(settings, "TWILIO_AUTH_TOKEN", "") or "").strip()
+    from_num = (getattr(settings, "TWILIO_PHONE_NUMBER", "") or "").strip()
+
+    if not (sid and token and from_num):
+        return False, "Twilio SMS is not configured."
+
+    clean_to = _normalize_e164(to_phone) or to_phone.replace(" ", "").replace("-", "")
+    url = f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json"
+    payload = {"From": from_num, "To": clean_to, "Body": message}
+
+    try:
+        res = requests.post(url, auth=(sid, token), data=payload, timeout=8)
+        if res.status_code in (200, 201):
+            return True, ""
+        err_msg = "Failed to send SMS via virtual number."
+        try:
+            err_msg = res.json().get("message") or err_msg
+        except Exception:
+            pass
+        logger.warning("Twilio SMS dispatch failed (%s): %s", res.status_code, err_msg)
+        return False, err_msg
+    except Exception as exc:
+        logger.warning("Twilio SMS dispatch failed: %s", exc)
+        return False, "Network error contacting SMS bridge."
+
+
 def dispatch_twilio_sms(to_phone: str, message: str) -> bool:
     """
     Direct authenticated REST dispatch to Twilio Programmable Messaging API.
     Zero external pip packages needed; uses standard requests session.
     """
-    import requests
-    from django.conf import settings
-
-    sid = getattr(settings, "TWILIO_ACCOUNT_SID", "")
-    token = getattr(settings, "TWILIO_AUTH_TOKEN", "")
-    from_num = getattr(settings, "TWILIO_PHONE_NUMBER", "")
-
-    if not (sid and token and from_num):
-        return False
-
-    clean_to = to_phone.replace(" ", "").replace("-", "")
-    url = f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json"
-    payload = {"From": from_num, "To": clean_to, "Body": message}
-
-    try:
-        res = requests.post(url, auth=(sid, token), data=payload, timeout=5)
-        return res.status_code in (200, 201)
-    except Exception as exc:
-        logger.warning("Twilio SMS dispatch failed: %s", exc)
-        return False
+    ok, _ = _send_twilio_sms(to_phone=to_phone, message=message)
+    return ok
 
 
 def _twilio_proxy_config() -> tuple[str, str, str]:
@@ -572,6 +586,34 @@ class PublicVoiceTokenView(APIView):
         return Response({"token": token_str, "virtual_number": from_num})
 
 
+def _build_emergency_location_alert(
+    tag_token: str, raw_lat, raw_lng
+) -> tuple[str, float | None, float | None]:
+    """Build card/Maps URLs and emergency alert SMS/WhatsApp text cleanly."""
+    frontend_base = (getattr(settings, "FRONTEND_URL", "https://nfc-emergency.vercel.app") or "").rstrip("/")
+    card_url = f"{frontend_base}/t/{tag_token}"
+    maps_url = card_url
+    lat_num = None
+    lng_num = None
+    if raw_lat is not None and raw_lng is not None:
+        try:
+            lat_val = float(raw_lat)
+            lng_val = float(raw_lng)
+            if -90 <= lat_val <= 90 and -180 <= lng_val <= 180:
+                lat_num = lat_val
+                lng_num = lng_val
+                maps_url = f"https://maps.google.com/?q={lat_val},{lng_val}"
+        except (TypeError, ValueError):
+            pass
+
+    alert_text = (
+        "EMERGENCY ALERT: This HealthTag was scanned. Patient may need immediate assistance.\n\n"
+        f"Live GPS Location:\n{maps_url}\n\n"
+        f"Emergency Medical Card:\n{card_url}"
+    )
+    return alert_text, lat_num, lng_num
+
+
 class PublicWhatsAppRedirectView(APIView):
     """GET /api/public/<tag_token>/whatsapp/ — Redirects to wa.me/<real_primary_contact> with live alert text."""
 
@@ -604,26 +646,66 @@ class PublicWhatsAppRedirectView(APIView):
             return Response({"detail": "Primary contact phone is not valid for WhatsApp."}, status=status.HTTP_400_BAD_REQUEST)
         wa_digits = real_e164.lstrip("+")
 
-        frontend_base = (getattr(settings, "FRONTEND_URL", "https://nfc-emergency.vercel.app") or "").rstrip("/")
-        card_url = f"{frontend_base}/t/{tag_token}"
-        maps_url = card_url
-        raw_lat = request.GET.get("lat")
-        raw_lng = request.GET.get("lng")
-        if raw_lat is not None and raw_lng is not None:
-            try:
-                lat_val = float(raw_lat)
-                lng_val = float(raw_lng)
-                if -90 <= lat_val <= 90 and -180 <= lng_val <= 180:
-                    maps_url = f"https://maps.google.com/?q={lat_val},{lng_val}"
-            except (TypeError, ValueError):
-                pass
-
-        alert_text = (
-            "EMERGENCY ALERT: This HealthTag was scanned. Patient may need immediate assistance.\n\n"
-            f"📍 Live GPS Location:\n{maps_url}\n\n"
-            f"🏥 Emergency Medical Card:\n{card_url}"
+        alert_text, _, _ = _build_emergency_location_alert(
+            tag_token, request.GET.get("lat"), request.GET.get("lng")
         )
         return HttpResponseRedirect(f"https://wa.me/{wa_digits}?text={quote(alert_text)}")
+
+
+class PublicSendSmsView(APIView):
+    """POST /api/public/<tag_token>/send-sms/ — Sends GPS alert SMS FROM virtual Twilio number TO primary contact."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request, tag_token: str):
+        from django_ratelimit.core import is_ratelimited
+        from rest_framework.exceptions import Throttled
+
+        if is_ratelimited(request=request, group="public_send_sms", key="ip", rate="5/m", method="POST", increment=True):
+            raise Throttled(detail="Too many SMS alerts requested. Please wait a minute.")
+
+        sid, token, from_num = _twilio_proxy_config()
+        if not (sid and token and from_num):
+            return Response({"detail": "Virtual SMS dispatch is not configured."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        try:
+            patient = resolve_patient_by_tag_token(tag_token)
+        except Patient.DoesNotExist:
+            raise Http404("Invalid or revoked HealthTag.")
+
+        if not patient.is_tag_active:
+            return Response({"detail": "This HealthTag is paused by the patient."}, status=status.HTTP_403_FORBIDDEN)
+
+        contacts = _resolve_contacts_list(patient, include_names=False)
+        if not contacts:
+            return Response({"detail": "No emergency contact configured."}, status=status.HTTP_404_NOT_FOUND)
+
+        target_e164 = _normalize_e164(contacts[0].get("phone", ""))
+        if not target_e164:
+            return Response({"detail": "Primary contact phone is not valid for SMS."}, status=status.HTTP_400_BAD_REQUEST)
+
+        alert_text, lat_num, lng_num = _build_emergency_location_alert(
+            tag_token, request.data.get("latitude"), request.data.get("longitude")
+        )
+        ok, err_detail = _send_twilio_sms(to_phone=target_e164, message=alert_text)
+
+        ScanAlert.objects.create(
+            patient=patient,
+            ip_address=_get_client_ip(request),
+            user_agent=request.META.get("HTTP_USER_AGENT", "")[:500],
+            recipient_name="",
+            recipient_phone=target_e164,
+            alert_message=alert_text,
+            latitude=lat_num,
+            longitude=lng_num,
+            is_delivered=ok,
+        )
+
+        if not ok:
+            return Response({"detail": err_detail}, status=status.HTTP_502_BAD_GATEWAY)
+
+        return Response({"status": "sent", "virtual_number": from_num})
 
 
 class TwilioVoiceWebhookView(APIView):

@@ -188,6 +188,8 @@ export default function PublicTagPage() {
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState(null);
   const [gpsSentNotice, setGpsSentNotice] = useState(null);
+  const [smsSending, setSmsSending] = useState(false);
+  const [smsError, setSmsError] = useState(null);
   const [voicePhase, setVoicePhase] = useState('idle'); // idle | connecting | ringing | connected
   const [voiceContactIdx, setVoiceContactIdx] = useState(null);
   const [voiceMuted, setVoiceMuted] = useState(false);
@@ -554,7 +556,7 @@ export default function PublicTagPage() {
     requestGps();
   }, [token]);
 
-  const handleShareGps = (channel) => {
+  const handleShareGps = async (channel) => {
     const contact = patient?.emergency_contacts?.[0];
     if (!contact?.phone) return;
     const proxy = parseProxyPhone(contact.phone);
@@ -574,10 +576,35 @@ export default function PublicTagPage() {
       window.open(`${API_BASE}/public/${token}/whatsapp/${gpsQuery}`, '_blank', 'noopener,noreferrer');
       setGpsSentNotice('Opening WhatsApp with pre-filled live location...');
     } else if (channel === 'sms') {
-      const isApple = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent) && !window.MSStream;
-      const delim = isApple ? '&' : '?';
-      window.location.href = `sms:${cleanSms}${delim}body=${encodeURIComponent(alertText)}`;
-      setGpsSentNotice('Opening SMS app with pre-filled live location...');
+      if (proxy) {
+        if (smsSending) return;
+        setSmsError(null);
+        setSmsSending(true);
+        try {
+          const res = await fetch(`${API_BASE}/public/${token}/send-sms/`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(
+              gpsCoords ? { latitude: gpsCoords.latitude, longitude: gpsCoords.longitude } : {},
+            ),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            setSmsError(data.detail || 'Could not send GPS alert via virtual SMS.');
+          } else {
+            setGpsSentNotice(`Live location SMS sent via virtual number (${data.virtual_number}).`);
+          }
+        } catch {
+          setSmsError('Network error sending virtual SMS.');
+        } finally {
+          setSmsSending(false);
+        }
+      } else {
+        const isApple = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent) && !window.MSStream;
+        const delim = isApple ? '&' : '?';
+        window.location.href = `sms:${cleanSms}${delim}body=${encodeURIComponent(alertText)}`;
+        setGpsSentNotice('Opening SMS app with pre-filled live location...');
+      }
     }
     setTimeout(() => setGpsSentNotice(null), 5000);
   };
@@ -1539,13 +1566,14 @@ export default function PublicTagPage() {
 
                   <button
                     type="button"
+                    disabled={smsSending}
                     onClick={() => handleShareGps('sms')}
                     style={{
                       backgroundColor: '#F1F5F9',
                       border: '1px solid #E2E8F0',
                       borderRadius: '10px',
                       padding: '12px 10px',
-                      cursor: 'pointer',
+                      cursor: smsSending ? 'wait' : 'pointer',
                       display: 'flex',
                       flexDirection: 'column',
                       alignItems: 'center',
@@ -1557,7 +1585,7 @@ export default function PublicTagPage() {
                     }}
                   >
                     <Send size={18} style={{ color: '#0284C7' }} aria-hidden="true" />
-                    <span>SMS</span>
+                    <span>{smsSending ? 'Sending...' : 'SMS'}</span>
                   </button>
                 </div>
 
@@ -1598,6 +1626,12 @@ export default function PublicTagPage() {
               <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#0284C7', fontWeight: 600 }}>
                 <CheckCircle2 size={14} aria-hidden="true" />
                 <span>{gpsSentNotice}</span>
+              </div>
+            )}
+
+            {smsError && (
+              <div style={{ marginTop: '8px', fontSize: '12px', color: '#DC2626', fontWeight: 600 }}>
+                {smsError}
               </div>
             )}
 
