@@ -188,11 +188,6 @@ export default function PublicTagPage() {
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState(null);
   const [gpsSentNotice, setGpsSentNotice] = useState(null);
-  const [callerPhone, setCallerPhone] = useState('');
-  const [callbackIndex, setCallbackIndex] = useState(0);
-  const [callbackStatus, setCallbackStatus] = useState(null);
-  const [callbackError, setCallbackError] = useState(null);
-  const [callbackLoading, setCallbackLoading] = useState(false);
   const [voicePhase, setVoicePhase] = useState('idle'); // idle | connecting | ringing | connected
   const [voiceContactIdx, setVoiceContactIdx] = useState(null);
   const [voiceMuted, setVoiceMuted] = useState(false);
@@ -236,7 +231,6 @@ export default function PublicTagPage() {
   const startBrowserMaskedCall = async (idx, title, proxy) => {
     if (!proxy?.pin) return;
     setVoiceError(null);
-    setCallbackError(null);
 
     if (voicePhase !== 'idle' && voiceContactIdx === idx) {
       endBrowserCall();
@@ -300,7 +294,7 @@ export default function PublicTagPage() {
       call.on('error', (err) => {
         clearCall(null);
         setVoiceError(
-          err?.message || 'Internet call failed. Allow microphone access or use Connect Bridge below.',
+          err?.message || 'Internet call failed. Please allow microphone access and try again.',
         );
       });
     } catch (err) {
@@ -308,7 +302,7 @@ export default function PublicTagPage() {
       setVoiceContactIdx(null);
       setVoiceStatus(null);
       setVoiceError(
-        err?.message || 'Could not start internet call. Allow microphone access or use Connect Bridge below.',
+        err?.message || 'Could not start internet call. Please allow microphone access and try again.',
       );
     }
   };
@@ -1268,22 +1262,6 @@ export default function PublicTagPage() {
                       </button>
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                        <a
-                          href={dialHref}
-                          title={`Open dial pad with ${proxy.virtualNumber}`}
-                          style={{
-                            backgroundColor: '#F8FAFC',
-                            border: '1px solid #CBD5E1',
-                            borderRadius: '999px',
-                            padding: '5px 10px',
-                            color: '#475569',
-                            fontSize: '11px',
-                            fontWeight: 600,
-                            textDecoration: 'none',
-                          }}
-                        >
-                          Dial Pad
-                        </a>
                         <button
                           type="button"
                           onClick={() => startBrowserMaskedCall(idx, row.title, proxy)}
@@ -1457,114 +1435,6 @@ export default function PublicTagPage() {
                       <PhoneOff size={13} />
                       <span>End</span>
                     </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {publicContacts.some((c) => Boolean(parseProxyPhone(c.phone))) && (
-              <div
-                style={{
-                  marginTop: '10px',
-                  padding: '12px',
-                  borderRadius: '10px',
-                  backgroundColor: '#F8FAFC',
-                  border: '1px solid #E2E8F0',
-                }}
-              >
-                <div style={{ fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
-                  No international dialing? Request a free masked callback
-                </div>
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    setCallbackError(null);
-                    setCallbackStatus(null);
-                    if (!callerPhone.trim()) {
-                      setCallbackError('Enter your phone number to receive the bridge call.');
-                      return;
-                    }
-                    setCallbackLoading(true);
-                    try {
-                      const res = await fetch(`${API_BASE}/public/${token}/masked-call/`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ caller_phone: callerPhone.trim(), contact_index: callbackIndex }),
-                      });
-                      const data = await res.json().catch(() => ({}));
-                      if (!res.ok) {
-                        setCallbackError(data.detail || 'Could not start masked callback.');
-                      } else {
-                        setCallbackStatus(`Calling you from ${data.virtual_number} — pick up to connect.`);
-                      }
-                    } catch {
-                      setCallbackError('Network error while starting masked call.');
-                    } finally {
-                      setCallbackLoading(false);
-                    }
-                  }}
-                  style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}
-                >
-                  <input
-                    type="tel"
-                    placeholder="Your phone (e.g. +9198...)"
-                    value={callerPhone}
-                    onChange={(e) => setCallerPhone(e.target.value)}
-                    style={{
-                      flex: '1 1 160px',
-                      minHeight: '36px',
-                      padding: '6px 10px',
-                      borderRadius: '8px',
-                      border: '1px solid #CBD5E1',
-                      fontSize: '13px',
-                    }}
-                  />
-                  {publicContacts.length > 1 && (
-                    <select
-                      value={callbackIndex}
-                      onChange={(e) => setCallbackIndex(Number(e.target.value))}
-                      style={{
-                        minHeight: '36px',
-                        padding: '6px 8px',
-                        borderRadius: '8px',
-                        border: '1px solid #CBD5E1',
-                        fontSize: '13px',
-                        backgroundColor: '#FFFFFF',
-                      }}
-                    >
-                      {publicContacts.map((c, i) => (
-                        <option key={i} value={i}>
-                          {c.relation || `Contact ${i + 1}`}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  <button
-                    type="submit"
-                    disabled={callbackLoading}
-                    style={{
-                      minHeight: '36px',
-                      padding: '6px 14px',
-                      borderRadius: '8px',
-                      border: 'none',
-                      backgroundColor: '#0284C7',
-                      color: '#FFFFFF',
-                      fontSize: '13px',
-                      fontWeight: 700,
-                      cursor: callbackLoading ? 'wait' : 'pointer',
-                    }}
-                  >
-                    {callbackLoading ? 'Connecting...' : 'Connect Bridge'}
-                  </button>
-                </form>
-                {callbackStatus && (
-                  <div style={{ marginTop: '6px', fontSize: '12px', color: '#047857', fontWeight: 600 }}>
-                    {callbackStatus}
-                  </div>
-                )}
-                {callbackError && (
-                  <div style={{ marginTop: '6px', fontSize: '12px', color: '#B91C1C', fontWeight: 600 }}>
-                    {callbackError}
                   </div>
                 )}
               </div>
