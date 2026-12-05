@@ -89,12 +89,12 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .site-header__brand-icon-wrap {
   width: 40px;
   height: 40px;
-  background: var(--color-primary-light);
-  color: var(--color-primary);
+  background: #ffffff;
   border-radius: var(--radius-md);
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
   flex-shrink: 0;
 }
 

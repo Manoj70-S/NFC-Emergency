@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
-  Activity,
   ShieldCheck,
   ShieldAlert,
   User,
@@ -47,7 +46,12 @@ export default function Navbar() {
         {/* Brand */}
         <Link to="/" className="site-header__brand" aria-label="NFC Medical ID Home">
           <div className="site-header__brand-icon-wrap" aria-hidden="true">
-            <Activity className="site-header__brand-icon" size={22} />
+            <img
+              src="/logo.jpg"
+              alt="NFC Medical ID logo"
+              className="site-header__brand-icon"
+              style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: 'inherit' }}
+            />
           </div>
           <div className="site-header__brand-meta">
             <span className="site-header__brand-title">NFC Medical ID</span>
