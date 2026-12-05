@@ -40,6 +40,8 @@ from .views import (
     ProtectedPatientProfileView,
     PublicTagView,
     PublicTagLocationView,
+    PublicMaskedCallView,
+    TwilioVoiceWebhookView,
     RegenTokenView,
     RegisterView,
     ReceptionistPatientSearchView,
@@ -136,6 +138,16 @@ urlpatterns = [
         "public/<str:tag_token>/location/",
         PublicTagLocationView.as_view(),
         name="public-tag-location",
+    ),
+    path(
+        "public/<str:tag_token>/masked-call/",
+        PublicMaskedCallView.as_view(),
+        name="public-masked-call",
+    ),
+    path(
+        "telephony/twilio/voice/",
+        TwilioVoiceWebhookView.as_view(),
+        name="twilio-voice-webhook",
     ),
 
     # ── Protected Verified Identity & Role-Scoped Profile ───────────────────

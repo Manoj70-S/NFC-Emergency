@@ -156,6 +156,14 @@ function maskPhoneNumber(phone) {
   return `${prefix}•••••• ${last4}`;
 }
 
+function parseProxyPhone(phone) {
+  if (!phone || !phone.includes(',,')) return null;
+  const [virtualNumber, pinRaw] = phone.split(',,');
+  const pin = (pinRaw || '').replace(/#/g, '').trim();
+  if (!virtualNumber || !pin) return null;
+  return { virtualNumber: virtualNumber.trim(), pin };
+}
+
 export default function PublicTagPage() {
   const { token } = useParams();
   const navigate = useNavigate();
@@ -177,6 +185,11 @@ export default function PublicTagPage() {
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState(null);
   const [gpsSentNotice, setGpsSentNotice] = useState(null);
+  const [callerPhone, setCallerPhone] = useState('');
+  const [callbackIndex, setCallbackIndex] = useState(0);
+  const [callbackStatus, setCallbackStatus] = useState(null);
+  const [callbackError, setCallbackError] = useState(null);
+  const [callbackLoading, setCallbackLoading] = useState(false);
 
   // Feature 2: Multi-Language Vernacular Switch (default: English, via compact top-right badge)
   const [selectedLang, setSelectedLang] = useState('en');
@@ -1053,12 +1066,19 @@ export default function PublicTagPage() {
               },
             ]
               .filter(Boolean)
-              .map((row, idx) => (
+              .map((row, idx) => {
+                const proxy = parseProxyPhone(row.contact.phone);
+                const displayPhone = proxy
+                  ? `${proxy.virtualNumber} · Code ${proxy.pin}`
+                  : row.showPlain
+                    ? row.contact.phone
+                    : maskPhoneNumber(row.contact.phone);
+                return (
                 <a
                   key={row.id}
                   href={`tel:${row.contact.phone}`}
                   id={row.id}
-                  aria-label={`Call emergency contact (${row.contact.relation}) at ${row.contact.phone}`}
+                  aria-label={`Call emergency contact (${row.contact.relation}) via ${proxy ? proxy.virtualNumber : row.contact.phone}`}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -1095,38 +1115,55 @@ export default function PublicTagPage() {
                         {row.contact.relation}
                         {row.contact.masked_name ? ` · ${row.contact.masked_name}` : ''}
                         {' · '}
-                        {row.showPlain ? row.contact.phone : maskPhoneNumber(row.contact.phone)}
+                        {displayPhone}
                       </div>
                     </div>
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        row.togglePlain();
-                      }}
-                      title={row.showPlain ? 'Hide full number' : 'Show full number'}
-                      aria-label={row.showPlain ? 'Hide number' : 'Show full number'}
-                      style={{
-                        backgroundColor: '#F1F5F9',
-                        border: '1px solid #CBD5E1',
-                        borderRadius: '999px',
-                        cursor: 'pointer',
-                        padding: '5px 10px',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                        color: '#334155',
-                        fontSize: '12px',
-                        fontWeight: 600,
-                      }}
-                    >
-                      {row.showPlain ? <EyeOff size={13} /> : <Eye size={13} />}
-                      <span>{row.showPlain ? 'Hide' : 'Show No.'}</span>
-                    </button>
+                    {!proxy && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          row.togglePlain();
+                        }}
+                        title={row.showPlain ? 'Hide full number' : 'Show full number'}
+                        aria-label={row.showPlain ? 'Hide number' : 'Show full number'}
+                        style={{
+                          backgroundColor: '#F1F5F9',
+                          border: '1px solid #CBD5E1',
+                          borderRadius: '999px',
+                          cursor: 'pointer',
+                          padding: '5px 10px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          color: '#334155',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {row.showPlain ? <EyeOff size={13} /> : <Eye size={13} />}
+                        <span>{row.showPlain ? 'Hide' : 'Show No.'}</span>
+                      </button>
+                    )}
+                    {proxy && (
+                      <span
+                        style={{
+                          backgroundColor: '#ECFDF5',
+                          border: '1px solid #A7F3D0',
+                          borderRadius: '999px',
+                          padding: '4px 9px',
+                          color: '#065F46',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                        }}
+                      >
+                        Masked
+                      </span>
+                    )}
                     <span
                       style={{
                         backgroundColor: '#F1F5F9',
@@ -1142,7 +1179,116 @@ export default function PublicTagPage() {
                     </span>
                   </div>
                 </a>
-              ))}
+                );
+              })}
+
+            {publicContacts.some((c) => Boolean(parseProxyPhone(c.phone))) && (
+              <div
+                style={{
+                  marginTop: '10px',
+                  padding: '12px',
+                  borderRadius: '10px',
+                  backgroundColor: '#F8FAFC',
+                  border: '1px solid #E2E8F0',
+                }}
+              >
+                <div style={{ fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '6px' }}>
+                  No international dialing? Request a free masked callback
+                </div>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setCallbackError(null);
+                    setCallbackStatus(null);
+                    if (!callerPhone.trim()) {
+                      setCallbackError('Enter your phone number to receive the bridge call.');
+                      return;
+                    }
+                    setCallbackLoading(true);
+                    try {
+                      const res = await fetch(`${API_BASE}/public/${token}/masked-call/`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ caller_phone: callerPhone.trim(), contact_index: callbackIndex }),
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      if (!res.ok) {
+                        setCallbackError(data.detail || 'Could not start masked callback.');
+                      } else {
+                        setCallbackStatus(`Calling you from ${data.virtual_number} — pick up to connect.`);
+                      }
+                    } catch {
+                      setCallbackError('Network error while starting masked call.');
+                    } finally {
+                      setCallbackLoading(false);
+                    }
+                  }}
+                  style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}
+                >
+                  <input
+                    type="tel"
+                    placeholder="Your phone (e.g. +9198...)"
+                    value={callerPhone}
+                    onChange={(e) => setCallerPhone(e.target.value)}
+                    style={{
+                      flex: '1 1 160px',
+                      minHeight: '36px',
+                      padding: '6px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid #CBD5E1',
+                      fontSize: '13px',
+                    }}
+                  />
+                  {publicContacts.length > 1 && (
+                    <select
+                      value={callbackIndex}
+                      onChange={(e) => setCallbackIndex(Number(e.target.value))}
+                      style={{
+                        minHeight: '36px',
+                        padding: '6px 8px',
+                        borderRadius: '8px',
+                        border: '1px solid #CBD5E1',
+                        fontSize: '13px',
+                        backgroundColor: '#FFFFFF',
+                      }}
+                    >
+                      {publicContacts.map((c, i) => (
+                        <option key={i} value={i}>
+                          {c.relation || `Contact ${i + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={callbackLoading}
+                    style={{
+                      minHeight: '36px',
+                      padding: '6px 14px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      backgroundColor: '#0284C7',
+                      color: '#FFFFFF',
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      cursor: callbackLoading ? 'wait' : 'pointer',
+                    }}
+                  >
+                    {callbackLoading ? 'Connecting...' : 'Connect Bridge'}
+                  </button>
+                </form>
+                {callbackStatus && (
+                  <div style={{ marginTop: '6px', fontSize: '12px', color: '#047857', fontWeight: 600 }}>
+                    {callbackStatus}
+                  </div>
+                )}
+                {callbackError && (
+                  <div style={{ marginTop: '6px', fontSize: '12px', color: '#B91C1C', fontWeight: 600 }}>
+                    {callbackError}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* ─────────────────────────────────────────────────────────────

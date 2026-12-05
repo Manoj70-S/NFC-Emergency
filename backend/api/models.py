@@ -1944,3 +1944,70 @@ class ReviewDecision(models.Model):
 
     def __str__(self) -> str:
         return f"ReviewDecision<Review {self.review_id}: {self.decision}>"
+
+
+class CallProxySession(models.Model):
+    """Temporary Twilio voice bridge mapping a virtual number + PIN to a real emergency phone."""
+
+    patient = models.ForeignKey(Patient, on_delete=models.CASCADE, related_name="call_proxy_sessions")
+    contact_index = models.PositiveSmallIntegerField(default=0)
+    virtual_number = models.CharField(max_length=24)
+    pin_code = models.CharField(max_length=8, db_index=True)
+    target_phone = models.CharField(max_length=24)
+    expires_at = models.DateTimeField(db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["pin_code", "expires_at"], name="idx_call_proxy_pin_exp"),
+        ]
+
+    @classmethod
+    def get_or_issue(
+        cls,
+        patient: Patient,
+        contact_index: int,
+        virtual_number: str,
+        target_phone: str,
+        ttl_minutes: int = 30,
+    ) -> "CallProxySession":
+        from datetime import timedelta
+
+        now = timezone.now()
+        existing = (
+            cls.objects.filter(
+                patient=patient,
+                contact_index=contact_index,
+                virtual_number=virtual_number,
+                target_phone=target_phone,
+                expires_at__gt=now + timedelta(minutes=5),
+            )
+            .first()
+        )
+        if existing:
+            return existing
+
+        active_pins = set(
+            cls.objects.filter(expires_at__gt=now).values_list("pin_code", flat=True)
+        )
+        pin_code = None
+        for _ in range(20):
+            candidate = f"{secrets.randbelow(9000) + 1000}"
+            if candidate not in active_pins:
+                pin_code = candidate
+                break
+        if pin_code is None:
+            pin_code = f"{secrets.randbelow(900000) + 100000}"
+
+        return cls.objects.create(
+            patient=patient,
+            contact_index=contact_index,
+            virtual_number=virtual_number,
+            pin_code=pin_code,
+            target_phone=target_phone,
+            expires_at=now + timedelta(minutes=ttl_minutes),
+        )
+
+    def __str__(self) -> str:
+        return f"CallProxySession<patient={self.patient_id} pin={self.pin_code}>"

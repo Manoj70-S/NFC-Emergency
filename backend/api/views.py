@@ -39,6 +39,7 @@ from .models import (
     Bill,
     BillItem,
     Claim,
+    CallProxySession,
     Doctor,
     DoctorDevice,
     EmergencyContact,
@@ -106,6 +107,7 @@ from .serializers import (
     PatientSelfSerializer,
     PatientMeSerializer,
     PublicPatientSerializer,
+    _resolve_contacts_list,
     ReceptionistProtectedProfileSerializer,
     ScanAlertSerializer,
     UserRegistrationSerializer,
@@ -230,7 +232,8 @@ class PublicTagView(APIView):
         if alerts:
             ScanAlert.objects.bulk_create(alerts)
 
-        serializer = PublicPatientSerializer(patient)
+        proxy_phones = _issue_proxy_phones(patient)
+        serializer = PublicPatientSerializer(patient, context={"proxy_phones": proxy_phones})
         resp = Response(serializer.data)
         resp["X-Robots-Tag"] = "noindex, nofollow"
         return resp
@@ -350,6 +353,217 @@ def dispatch_twilio_sms(to_phone: str, message: str) -> bool:
     except Exception as exc:
         logger.warning("Twilio SMS dispatch failed: %s", exc)
         return False
+
+
+def _twilio_proxy_config() -> tuple[str, str, str]:
+    sid = (getattr(settings, "TWILIO_ACCOUNT_SID", "") or "").strip()
+    token = (getattr(settings, "TWILIO_AUTH_TOKEN", "") or "").strip()
+    from_num = (getattr(settings, "TWILIO_PHONE_NUMBER", "") or "").strip()
+    return sid, token, from_num
+
+
+def _normalize_e164(raw_phone: str) -> str:
+    """Normalize local 10-digit Indian or E.164 numbers to +<digits>; return '' if invalid."""
+    if not raw_phone:
+        return ""
+    cleaned = "".join(ch for ch in str(raw_phone).strip() if ch.isdigit() or ch == "+")
+    if not cleaned:
+        return ""
+    if cleaned.startswith("+"):
+        digits = cleaned[1:]
+    else:
+        digits = cleaned
+        if len(digits) == 10:
+            digits = f"91{digits}"
+    if not digits.isdigit() or not (8 <= len(digits) <= 15):
+        return ""
+    return f"+{digits}"
+
+
+def _issue_proxy_phones(patient: Patient) -> dict[int, str]:
+    """Return {contact_idx: '<twilio_number>,,<pin>#'} when Twilio voice masking is configured."""
+    sid, token, from_num = _twilio_proxy_config()
+    if not (sid and token and from_num):
+        return {}
+
+    proxy_phones: dict[int, str] = {}
+    contacts = _resolve_contacts_list(patient, include_names=False)
+    for idx, entry in enumerate(contacts):
+        target_e164 = _normalize_e164(entry.get("phone", ""))
+        if not target_e164:
+            continue
+        session = CallProxySession.get_or_issue(
+            patient=patient,
+            contact_index=idx,
+            virtual_number=from_num,
+            target_phone=target_e164,
+        )
+        proxy_phones[idx] = f"{from_num},,{session.pin_code}#"
+    return proxy_phones
+
+
+def _twiml_response(xml_body: str, status_code: int = 200) -> HttpResponse:
+    return HttpResponse(
+        f'<?xml version="1.0" encoding="UTF-8"?>{xml_body}',
+        content_type="text/xml",
+        status=status_code,
+    )
+
+
+def _verify_twilio_webhook_request(request, expected_sid: str, auth_token: str) -> bool:
+    """Validate Twilio webhook using AccountSid and HMAC-SHA1 X-Twilio-Signature when present."""
+    import base64
+    import hashlib
+    import hmac
+
+    posted_sid = (request.data.get("AccountSid") or "").strip()
+    if posted_sid != expected_sid:
+        return False
+
+    sig = (request.META.get("HTTP_X_TWILIO_SIGNATURE") or "").strip()
+    if not sig:
+        return True
+
+    host = request.get_host()
+    full_path = request.get_full_path()
+    candidate_urls = [request.build_absolute_uri(), f"https://{host}{full_path}", f"http://{host}{full_path}"]
+    post_items = sorted((k, v) for k, v in request.data.items())
+
+    for url in dict.fromkeys(candidate_urls):
+        data_str = url + "".join(f"{k}{v}" for k, v in post_items)
+        digest = hmac.new(auth_token.encode("utf-8"), data_str.encode("utf-8"), hashlib.sha1).digest()
+        expected_sig = base64.b64encode(digest).decode("utf-8")
+        if hmac.compare_digest(sig, expected_sig):
+            return True
+    return False
+
+
+class PublicMaskedCallView(APIView):
+    """POST /api/public/<tag_token>/masked-call/ — Initiate two-way masked Twilio callback."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request, tag_token: str):
+        import requests
+        from django_ratelimit.core import is_ratelimited
+        from rest_framework.exceptions import Throttled
+
+        if is_ratelimited(request=request, group="public_masked_call", key="ip", rate="5/m", method="POST", increment=True):
+            raise Throttled(detail="Too many call requests. Please wait a minute.")
+
+        sid, token, from_num = _twilio_proxy_config()
+        if not (sid and token and from_num):
+            return Response({"detail": "Masked calling is not configured."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        try:
+            patient = resolve_patient_by_tag_token(tag_token)
+        except Patient.DoesNotExist:
+            raise Http404("Invalid or revoked HealthTag.")
+
+        if not patient.is_tag_active:
+            return Response({"detail": "This HealthTag is paused by the patient."}, status=status.HTTP_403_FORBIDDEN)
+
+        caller_e164 = _normalize_e164(request.data.get("caller_phone", ""))
+        if not caller_e164:
+            return Response({"detail": "Enter a valid mobile number with country code (e.g. +919876543210)."}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            contact_idx = int(request.data.get("contact_index", 0))
+        except (TypeError, ValueError):
+            contact_idx = 0
+
+        contacts = _resolve_contacts_list(patient, include_names=False)
+        if not (0 <= contact_idx < len(contacts)):
+            return Response({"detail": "Emergency contact not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        target_e164 = _normalize_e164(contacts[contact_idx].get("phone", ""))
+        if not target_e164:
+            return Response({"detail": "Emergency contact phone is not dialable."}, status=status.HTTP_400_BAD_REQUEST)
+
+        session = CallProxySession.get_or_issue(
+            patient=patient,
+            contact_index=contact_idx,
+            virtual_number=from_num,
+            target_phone=target_e164,
+        )
+
+        host = request.get_host()
+        scheme = "http" if ("localhost" in host or "127.0.0.1" in host or "testserver" in host) else "https"
+        voice_url = f"{scheme}://{host}/api/telephony/twilio/voice/?session={session.id}"
+
+        try:
+            res = requests.post(
+                f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Calls.json",
+                auth=(sid, token),
+                data={"From": from_num, "To": caller_e164, "Url": voice_url, "Timeout": 25},
+                timeout=10,
+            )
+            if res.status_code not in (200, 201):
+                err_msg = "Could not place masked call."
+                try:
+                    err_msg = res.json().get("message") or err_msg
+                except Exception:
+                    pass
+                return Response({"detail": err_msg}, status=status.HTTP_502_BAD_GATEWAY)
+        except Exception as exc:
+            logger.warning("Twilio masked call API error: %s", exc)
+            return Response({"detail": "Failed to reach telephony bridge."}, status=status.HTTP_502_BAD_GATEWAY)
+
+        return Response({"status": "calling", "virtual_number": from_num, "pin_code": session.pin_code})
+
+
+class TwilioVoiceWebhookView(APIView):
+    """POST /api/telephony/twilio/voice/ — TwiML webhook bridging masked calls to real contact."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        from datetime import timedelta
+        from xml.sax.saxutils import escape
+
+        sid, token, from_num = _twilio_proxy_config()
+        if not (sid and token and from_num):
+            return _twiml_response("<Response><Say>Service unavailable.</Say><Hangup/></Response>", status_code=503)
+
+        if not _verify_twilio_webhook_request(request, sid, token):
+            return _twiml_response("<Response><Say>Unauthorized request.</Say><Hangup/></Response>", status_code=403)
+
+        now = timezone.now()
+        session = None
+        session_id = request.GET.get("session")
+        digits = "".join(ch for ch in str(request.data.get("Digits") or "") if ch.isdigit())
+
+        if session_id and session_id.isdigit():
+            session = CallProxySession.objects.filter(id=int(session_id), expires_at__gt=now).first()
+        elif digits:
+            session = CallProxySession.objects.filter(pin_code=digits, expires_at__gt=now).first()
+        elif request.GET.get("fallback") == "1":
+            session = CallProxySession.objects.filter(expires_at__gt=now).first()
+        else:
+            return _twiml_response(
+                '<Response>'
+                '<Gather numDigits="4" finishOnKey="#" timeout="5" action="/api/telephony/twilio/voice/" method="POST">'
+                '<Say>HealthTag emergency bridge. Enter your 4 digit code or stay on the line.</Say>'
+                '</Gather>'
+                '<Redirect method="POST">/api/telephony/twilio/voice/?fallback=1</Redirect>'
+                '</Response>'
+            )
+
+        if not session or not session.target_phone:
+            return _twiml_response(
+                "<Response><Say>Emergency bridge session expired or not found.</Say><Hangup/></Response>"
+            )
+
+        return _twiml_response(
+            f'<Response>'
+            f'<Say>Connecting your HealthTag emergency call now.</Say>'
+            f'<Dial callerId="{escape(from_num)}" timeout="25">'
+            f'<Number>{escape(session.target_phone)}</Number>'
+            f'</Dial>'
+            f'</Response>'
+        )
 
 
 def record_doctor_location_and_alert(patient: Patient, doctor_obj: Doctor, lat: float = None, lng: float = None, ip: str = None) -> bool:

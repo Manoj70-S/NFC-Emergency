@@ -18,7 +18,7 @@ import os
 import secrets
 from django.contrib.auth.models import User
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from decimal import Decimal
 from django.urls import reverse
 from rest_framework import status
@@ -1181,6 +1181,7 @@ class Phase13IdentityAndProtectedPhotoTests(TestCase):
         from django.core.files.base import ContentFile
         self.patient.photo.save("test_photo.jpg", ContentFile(buf.read()), save=True)
 
+    @override_settings(TWILIO_ACCOUNT_SID="", TWILIO_AUTH_TOKEN="", TWILIO_PHONE_NUMBER="")
     def test_public_endpoint_excludes_photo_marks_appearance(self):
         resp = APIClient().get(reverse("public-tag", kwargs={"tag_token": self.patient.tag_token}))
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
@@ -1545,6 +1546,7 @@ class PrivacyByDesignAccessControlTests(TestCase):
                 msg=f"Sensitive value '{secret}' leaked in JSON payload: {payload}",
             )
 
+    @override_settings(TWILIO_ACCOUNT_SID="", TWILIO_AUTH_TOKEN="", TWILIO_PHONE_NUMBER="")
     def test_public_json_scan_blocks_name_contact_names_pii_and_opt_out_fields(self):
         # Defaults must be False
         self.assertFalse(self.patient.show_allergies)
@@ -2856,6 +2858,95 @@ class SequentialNfcIdTests(TestCase):
         sent_text = str(post_mock.call_args.kwargs.get("json") or post_mock.call_args)
         self.assertIn("Penicillin / Beta-lactams", sent_text)
         self.assertIn("Hypertension", sent_text)
+
+
+class TwilioMaskedCallTests(TestCase):
+    """Tests Twilio proxy number masking, callback initiation, and TwiML webhook routing."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="twilio_pat", password="pw", first_name="Ramesh", last_name="Kumar"
+        )
+        self.patient = Patient.objects.create(
+            user=self.user,
+            blood_group="B+",
+            blood_group_verified=True,
+            emergency_name_1="Prabha Kumar",
+            emergency_phone_1="+91 7022073579",
+            emergency_relation_1="Spouse",
+        )
+        EmergencyContact.objects.create(
+            patient=self.patient,
+            name="Prabha Kumar",
+            phone="+91 7022073579",
+            relation="Spouse",
+        )
+
+    @override_settings(
+        TWILIO_ACCOUNT_SID="AC_TEST_SID",
+        TWILIO_AUTH_TOKEN="test_auth_token",
+        TWILIO_PHONE_NUMBER="+16575347125",
+    )
+    def test_public_tag_returns_proxy_number_instead_of_real_phone(self):
+        url = reverse("public-tag", kwargs={"tag_token": self.patient.tag_token})
+        resp = APIClient().get(url)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        contacts = resp.data["emergency_contacts"]
+        self.assertEqual(len(contacts), 1)
+        self.assertEqual(set(contacts[0].keys()), {"relation", "phone", "masked_name"})
+        self.assertTrue(contacts[0]["phone"].startswith("+16575347125,,"))
+        self.assertNotIn("7022073579", contacts[0]["phone"])
+
+        from api.models import CallProxySession
+        session = CallProxySession.objects.filter(patient=self.patient).first()
+        self.assertIsNotNone(session)
+        self.assertEqual(session.target_phone, "+917022073579")
+
+    @override_settings(
+        TWILIO_ACCOUNT_SID="AC_TEST_SID",
+        TWILIO_AUTH_TOKEN="test_auth_token",
+        TWILIO_PHONE_NUMBER="+16575347125",
+    )
+    def test_masked_callback_and_voice_webhook_bridge(self):
+        from unittest.mock import MagicMock, patch
+
+        mock_twilio = MagicMock()
+        mock_twilio.status_code = 201
+        mock_twilio.json.return_value = {"sid": "CA_TEST_123"}
+
+        call_url = reverse("public-masked-call", kwargs={"tag_token": self.patient.tag_token})
+        with patch("requests.post", return_value=mock_twilio) as post_mock:
+            call_resp = APIClient().post(
+                call_url,
+                {"caller_phone": "9686252432", "contact_index": 0},
+                format="json",
+            )
+        self.assertEqual(call_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(call_resp.data["virtual_number"], "+16575347125")
+        self.assertNotIn("7022073579", str(call_resp.data))
+        self.assertTrue(post_mock.called)
+        self.assertEqual(post_mock.call_args.kwargs["data"]["To"], "+919686252432")
+        self.assertEqual(post_mock.call_args.kwargs["data"]["From"], "+16575347125")
+
+        pin = call_resp.data["pin_code"]
+        webhook_url = reverse("twilio-voice-webhook")
+
+        # Unauthorized AccountSid rejected
+        bad_resp = APIClient().post(webhook_url, {"AccountSid": "AC_WRONG", "Digits": pin})
+        self.assertEqual(bad_resp.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Prompt returned when no digits/session
+        prompt_resp = APIClient().post(webhook_url, {"AccountSid": "AC_TEST_SID"})
+        self.assertEqual(prompt_resp.status_code, status.HTTP_200_OK)
+        self.assertIn("<Gather", prompt_resp.content.decode())
+
+        # Dial TwiML returned when PIN matches
+        dial_resp = APIClient().post(webhook_url, {"AccountSid": "AC_TEST_SID", "Digits": pin})
+        self.assertEqual(dial_resp.status_code, status.HTTP_200_OK)
+        xml = dial_resp.content.decode()
+        self.assertIn('<Dial callerId="+16575347125"', xml)
+        self.assertIn("<Number>+917022073579</Number>", xml)
+
 
 
 

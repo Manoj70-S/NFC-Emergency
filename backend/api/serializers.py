@@ -205,7 +205,13 @@ class PublicPatientSerializer(serializers.ModelSerializer):
         return obj.blood_group
 
     def get_emergency_contacts(self, obj):
-        return _resolve_contacts_list(obj, include_names=False)
+        contacts = _resolve_contacts_list(obj, include_names=False)
+        proxy_phones = self.context.get("proxy_phones")
+        if proxy_phones:
+            for idx, entry in enumerate(contacts):
+                if idx in proxy_phones:
+                    entry["phone"] = proxy_phones[idx]
+        return contacts
 
     def get_allergies(self, obj):
         if not getattr(obj, "show_allergies", False):
