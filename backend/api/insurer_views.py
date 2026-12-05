@@ -108,7 +108,7 @@ class InsurerClaimDetailView(APIView):
     def get(self, request, pk: int):
         with transaction.atomic():
             review = get_object_or_404(
-                ClaimReview.objects.select_for_update().select_related(
+                ClaimReview.objects.select_for_update(of=("self",)).select_related(
                     "submission",
                     "submission__bill",
                     "submission__bill__visit__patient",
@@ -155,7 +155,7 @@ class InsurerClaimRunAICheckView(APIView):
     def post(self, request, pk: int):
         with transaction.atomic():
             review = get_object_or_404(
-                ClaimReview.objects.select_for_update().select_related(
+                ClaimReview.objects.select_for_update(of=("self",)).select_related(
                     "submission",
                     "submission__bill",
                     "submission__bill__visit__patient",
@@ -190,7 +190,7 @@ def _finalize_claim_decision(
 ) -> Response:
     with transaction.atomic():
         review = get_object_or_404(
-            ClaimReview.objects.select_for_update().select_related(
+            ClaimReview.objects.select_for_update(of=("self",)).select_related(
                 "submission",
                 "submission__bill",
                 "submission__bill__approved_by",
@@ -377,7 +377,7 @@ class InsurerClaimRequestInfoView(APIView):
 
         with transaction.atomic():
             review = get_object_or_404(
-                ClaimReview.objects.select_for_update().select_related(
+                ClaimReview.objects.select_for_update(of=("self",)).select_related(
                     "submission",
                     "submission__bill",
                     "submission__bill__approved_by",

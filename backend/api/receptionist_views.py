@@ -104,7 +104,7 @@ class BillingVerifyView(APIView):
     def post(self, request, pk: int):
         with transaction.atomic():
             bill = get_object_or_404(
-                Bill.objects.select_for_update().select_related("visit__patient", "admission__patient"),
+                Bill.objects.select_for_update(of=("self",)).select_related("visit__patient", "admission__patient"),
                 pk=pk,
             )
             transition_bill_status(bill, "verified")
@@ -132,7 +132,7 @@ class BillingSendToPatientView(APIView):
     def post(self, request, pk: int):
         with transaction.atomic():
             bill = get_object_or_404(
-                Bill.objects.select_for_update().select_related("visit__patient__user", "admission__patient__user"),
+                Bill.objects.select_for_update(of=("self",)).select_related("visit__patient__user", "admission__patient__user"),
                 pk=pk,
             )
             current = normalize_bill_status(bill.status)
@@ -374,7 +374,7 @@ class BillingAddDischargeView(APIView):
 
         with transaction.atomic():
             bill = get_object_or_404(
-                Bill.objects.select_for_update().select_related("visit__patient__user", "admission__patient__user"),
+                Bill.objects.select_for_update(of=("self",)).select_related("visit__patient__user", "admission__patient__user"),
                 pk=pk,
             )
             current = normalize_bill_status(bill.status)
@@ -450,7 +450,7 @@ class BillingSendClaimView(APIView):
 
         with transaction.atomic():
             bill = get_object_or_404(
-                Bill.objects.select_for_update().select_related(
+                Bill.objects.select_for_update(of=("self",)).select_related(
                     "visit__patient__user",
                     "admission__patient__user",
                     "claim_consent",
@@ -640,7 +640,7 @@ class AdmissionTransferBedView(APIView):
             raise ValidationError({"bed_id": "Target bed_id is required."})
 
         with transaction.atomic():
-            admission = get_object_or_404(Admission.objects.select_for_update().select_related("bed", "patient"), pk=pk)
+            admission = get_object_or_404(Admission.objects.select_for_update(of=("self",)).select_related("bed", "patient"), pk=pk)
             if admission.status != "ADMITTED":
                 return _no_store(Response({"detail": "Only active admissions can transfer beds."}, status=status.HTTP_400_BAD_REQUEST))
 
@@ -677,7 +677,7 @@ class AdmissionDischargeBedView(APIView):
 
     def post(self, request, pk: int):
         with transaction.atomic():
-            admission = get_object_or_404(Admission.objects.select_for_update().select_related("bed", "patient"), pk=pk)
+            admission = get_object_or_404(Admission.objects.select_for_update(of=("self",)).select_related("bed", "patient"), pk=pk)
             if admission.status != "ADMITTED":
                 return _no_store(Response({"detail": "Admission is already discharged or cancelled."}, status=status.HTTP_400_BAD_REQUEST))
 
@@ -705,7 +705,7 @@ class AdmissionDischargeBedView(APIView):
 
 def _get_patient_bill_for_user(user, bill_id: int) -> Bill:
     bill = get_object_or_404(
-        Bill.objects.select_for_update().select_related("visit__patient__user", "admission__patient__user"),
+        Bill.objects.select_for_update(of=("self",)).select_related("visit__patient__user", "admission__patient__user"),
         Q(visit__patient__user=user) | Q(admission__patient__user=user),
         pk=bill_id,
     )

@@ -3580,7 +3580,7 @@ class BillingDetailEditView(APIView):
     def patch(self, request, pk: int):
         with transaction.atomic():
             bill = get_object_or_404(
-                Bill.objects.select_for_update().select_related(
+                Bill.objects.select_for_update(of=("self",)).select_related(
                     "visit__patient__user",
                     "visit__verification_check",
                     "admission__patient__user",
@@ -3668,7 +3668,7 @@ class BillingApproveView(APIView):
         now = timezone.now()
         with transaction.atomic():
             bill = get_object_or_404(
-                Bill.objects.select_for_update().select_related("visit__patient__user", "visit__verification_check"),
+                Bill.objects.select_for_update(of=("self",)).select_related("visit__patient__user", "visit__verification_check"),
                 pk=pk,
                 visit__isnull=False,
             )
@@ -3773,7 +3773,7 @@ class BillingRejectView(APIView):
 
         with transaction.atomic():
             bill = get_object_or_404(
-                Bill.objects.select_for_update().select_related("visit__patient", "visit__doctor__user", "admission__patient", "admission__doctor__user"),
+                Bill.objects.select_for_update(of=("self",)).select_related("visit__patient", "visit__doctor__user", "admission__patient", "admission__doctor__user"),
                 pk=pk,
             )
             transition_bill_status(bill, "rejected_by_receptionist")
