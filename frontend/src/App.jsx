@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import Navbar from './components/Navbar';
@@ -6,18 +6,19 @@ import ProtectedRoute from './components/ProtectedRoute';
 
 import HomePage from './pages/HomePage';
 import PublicTagPage from './pages/PublicTagPage';
-import DoctorLogin from './pages/DoctorLogin';
-import RegisterPage from './pages/RegisterPage';
-import DoctorRecordView from './pages/DoctorRecordView';
-import PatientDashboard from './pages/PatientDashboard';
-import AccessLogPage from './pages/AccessLogPage';
-import ReceptionistDashboard from './pages/ReceptionistDashboard';
-import ClaimsDashboard from './pages/ClaimsDashboard';
-import InsurerDashboard from './pages/InsurerDashboard';
-import DoctorPasswordLogin from './pages/DoctorPasswordLogin';
-import DoctorDashboard from './pages/DoctorDashboard';
-import FaceVerify from './pages/FaceVerify';
-import FaceEnroll from './pages/FaceEnroll';
+
+const DoctorLogin = lazy(() => import('./pages/DoctorLogin'));
+const RegisterPage = lazy(() => import('./pages/RegisterPage'));
+const DoctorRecordView = lazy(() => import('./pages/DoctorRecordView'));
+const PatientDashboard = lazy(() => import('./pages/PatientDashboard'));
+const AccessLogPage = lazy(() => import('./pages/AccessLogPage'));
+const ReceptionistDashboard = lazy(() => import('./pages/ReceptionistDashboard'));
+const ClaimsDashboard = lazy(() => import('./pages/ClaimsDashboard'));
+const InsurerDashboard = lazy(() => import('./pages/InsurerDashboard'));
+const DoctorPasswordLogin = lazy(() => import('./pages/DoctorPasswordLogin'));
+const DoctorDashboard = lazy(() => import('./pages/DoctorDashboard'));
+const FaceVerify = lazy(() => import('./pages/FaceVerify'));
+const FaceEnroll = lazy(() => import('./pages/FaceEnroll'));
 
 export default function App() {
   return (
@@ -26,6 +27,7 @@ export default function App() {
         <div className="app-layout">
           <Navbar />
           <main className="main-content">
+            <Suspense fallback={<div style={{ padding: '32px', textAlign: 'center', color: 'var(--color-text-muted)' }}>Loading...</div>}>
             <Routes>
               {/* Home & General */}
               <Route path="/" element={<HomePage />} />
@@ -117,6 +119,7 @@ export default function App() {
               {/* Catch-all */}
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
+            </Suspense>
           </main>
         </div>
       </Router>

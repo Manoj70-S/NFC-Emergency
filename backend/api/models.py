@@ -736,7 +736,7 @@ def resolve_patient_by_tag_token(tag_token: str) -> Patient:
     signatures (e.g. /t/<uid>?e=<enc>&m=<cmac>) to verify the physical tap
     cryptographically against the NTAG 424 master key before returning the patient.
     """
-    return Patient.objects.get(tag_token=tag_token)
+    return Patient.objects.select_related("user").prefetch_related("emergency_contacts").get(tag_token=tag_token)
 
 
 def resolve_patient_for_doctor(identifier: str) -> Patient:

@@ -312,6 +312,7 @@ export default function PublicTagPage() {
         } else {
           const data = await res.json();
           setPatient(data);
+          setLoading(false);
           publicLoaded = true;
         }
       } catch {

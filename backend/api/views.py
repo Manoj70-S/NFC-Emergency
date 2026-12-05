@@ -189,17 +189,21 @@ class PublicTagView(APIView):
 
         if not patient.is_tag_active:
             ip = _get_client_ip(request)
-            ua = request.META.get("HTTP_USER_AGENT", "")
-            for contact in patient.emergency_contacts.all():
-                ScanAlert.objects.create(
+            ua = request.META.get("HTTP_USER_AGENT", "")[:500]
+            alerts = [
+                ScanAlert(
                     patient=patient,
                     ip_address=ip,
-                    user_agent=ua[:500],
+                    user_agent=ua,
                     recipient_name=contact.name,
                     recipient_phone=contact.phone,
                     alert_message=f"PRIVACY NOTICE: Paused HealthTag was tapped from IP {ip or 'Unknown'}.",
                     is_delivered=True,
                 )
+                for contact in patient.emergency_contacts.all()
+            ]
+            if alerts:
+                ScanAlert.objects.bulk_create(alerts)
             return Response(
                 {
                     "is_paused": True,
@@ -208,25 +212,38 @@ class PublicTagView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        # Dispatch emergency scan alerts to registered emergency contacts
+        # Dispatch emergency scan alerts to registered emergency contacts in one query
         ip = _get_client_ip(request)
-        ua = request.META.get("HTTP_USER_AGENT", "")
-        contacts = patient.emergency_contacts.all()
-        for contact in contacts:
-            ScanAlert.objects.create(
+        ua = request.META.get("HTTP_USER_AGENT", "")[:500]
+        alerts = [
+            ScanAlert(
                 patient=patient,
                 ip_address=ip,
-                user_agent=ua[:500],
+                user_agent=ua,
                 recipient_name=contact.name,
                 recipient_phone=contact.phone,
                 alert_message=f"EMERGENCY ALERT: Your HealthTag emergency card was scanned from IP {ip or 'Unknown'}.",
                 is_delivered=True,
             )
+            for contact in patient.emergency_contacts.all()
+        ]
+        if alerts:
+            ScanAlert.objects.bulk_create(alerts)
 
         serializer = PublicPatientSerializer(patient)
         resp = Response(serializer.data)
         resp["X-Robots-Tag"] = "noindex, nofollow"
         return resp
+
+
+class HealthCheckView(APIView):
+    """GET /api/health/ — Lightweight zero-DB health/warmth endpoint."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        return Response({"ok": True}, status=status.HTTP_200_OK)
 
 
 class PublicTagLocationView(APIView):

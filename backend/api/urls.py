@@ -27,6 +27,7 @@ from .views import (
     DoctorRecordView,
     EmergencyContactDetailView,
     EmergencyContactListCreateView,
+    HealthCheckView,
     MedicalRecordDetailView,
     MedicalRecordListCreateView,
     PatientAISummaryView,
@@ -325,4 +326,5 @@ urlpatterns = [
     path("insurer/claims/<int:pk>/approve/", InsurerClaimApproveView.as_view(), name="insurer-claim-approve"),
     path("insurer/claims/<int:pk>/reject/", InsurerClaimRejectView.as_view(), name="insurer-claim-reject"),
     path("insurer/claims/<int:pk>/request-info/", InsurerClaimRequestInfoView.as_view(), name="insurer-claim-request-info"),
+    path("health/", HealthCheckView.as_view(), name="health-check"),
 ]
