@@ -540,7 +540,14 @@ class TwilioVoiceWebhookView(APIView):
         elif digits:
             session = CallProxySession.objects.filter(pin_code=digits, expires_at__gt=now).first()
         elif request.GET.get("fallback") == "1":
-            session = CallProxySession.objects.filter(expires_at__gt=now).first()
+            latest = CallProxySession.objects.filter(expires_at__gt=now).first()
+            if latest:
+                # Default to Primary Contact (contact_index=0) for the most recently scanned tag
+                session = (
+                    CallProxySession.objects.filter(patient_id=latest.patient_id, expires_at__gt=now)
+                    .order_by("contact_index", "-id")
+                    .first()
+                )
         else:
             return _twiml_response(
                 '<Response>'

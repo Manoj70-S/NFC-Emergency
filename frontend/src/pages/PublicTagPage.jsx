@@ -1068,6 +1068,7 @@ export default function PublicTagPage() {
               .filter(Boolean)
               .map((row, idx) => {
                 const proxy = parseProxyPhone(row.contact.phone);
+                const dialHref = `tel:${proxy ? proxy.virtualNumber : row.contact.phone}`;
                 const displayPhone = proxy
                   ? `${proxy.virtualNumber} · Code ${proxy.pin}`
                   : row.showPlain
@@ -1076,8 +1077,17 @@ export default function PublicTagPage() {
                 return (
                 <a
                   key={row.id}
-                  href={`tel:${row.contact.phone}`}
+                  href={dialHref}
                   id={row.id}
+                  onClick={() => {
+                    if (proxy) {
+                      setCallbackIndex(idx);
+                      setCallbackError(null);
+                      setCallbackStatus(
+                        `Opening dial pad for ${proxy.virtualNumber} (Code ${proxy.pin}). No ISD on your SIM? Enter your number below and tap Connect Bridge.`,
+                      );
+                    }
+                  }}
                   aria-label={`Call emergency contact (${row.contact.relation}) via ${proxy ? proxy.virtualNumber : row.contact.phone}`}
                   style={{
                     display: 'flex',

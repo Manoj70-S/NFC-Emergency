@@ -2947,6 +2947,22 @@ class TwilioMaskedCallTests(TestCase):
         self.assertIn('<Dial callerId="+16575347125"', xml)
         self.assertIn("<Number>+917022073579</Number>", xml)
 
+        # Fallback without PIN prefers Primary Contact (contact_index=0) over secondary
+        from datetime import timedelta
+        from django.utils import timezone
+        from api.models import CallProxySession
+        CallProxySession.objects.create(
+            patient=self.patient,
+            contact_index=1,
+            virtual_number="+16575347125",
+            pin_code="9999",
+            target_phone="+919876543212",
+            expires_at=timezone.now() + timedelta(minutes=20),
+        )
+        fb_resp = APIClient().post(f"{webhook_url}?fallback=1", {"AccountSid": "AC_TEST_SID"})
+        self.assertEqual(fb_resp.status_code, status.HTTP_200_OK)
+        self.assertIn("<Number>+917022073579</Number>", fb_resp.content.decode())
+
 
 
 
