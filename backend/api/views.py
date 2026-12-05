@@ -452,6 +452,11 @@ def _verify_twilio_webhook_request(request, expected_sid: str, auth_token: str) 
     return False
 
 
+def _proxy_ratelimit_key(group, request) -> str:
+    """Use forwarded client IP behind Cloudflare/Render rather than shared proxy REMOTE_ADDR."""
+    return _get_client_ip(request) or "anon"
+
+
 class PublicMaskedCallView(APIView):
     """POST /api/public/<tag_token>/masked-call/ — Initiate two-way masked Twilio callback."""
 
@@ -463,7 +468,7 @@ class PublicMaskedCallView(APIView):
         from django_ratelimit.core import is_ratelimited
         from rest_framework.exceptions import Throttled
 
-        if is_ratelimited(request=request, group="public_masked_call", key="ip", rate="5/m", method="POST", increment=True):
+        if is_ratelimited(request=request, group="public_masked_call", key=_proxy_ratelimit_key, rate="15/m", method="POST", increment=True):
             raise Throttled(detail="Too many call requests. Please wait a minute.")
 
         sid, token, from_num = _twilio_proxy_config()
@@ -540,7 +545,7 @@ class PublicVoiceTokenView(APIView):
         from django_ratelimit.core import is_ratelimited
         from rest_framework.exceptions import Throttled
 
-        if is_ratelimited(request=request, group="public_voice_token", key="ip", rate="10/m", method="GET", increment=True):
+        if is_ratelimited(request=request, group="public_voice_token", key=_proxy_ratelimit_key, rate="30/m", method="GET", increment=True):
             raise Throttled(detail="Too many voice token requests. Please wait a minute.")
 
         sid, _, from_num = _twilio_proxy_config()
@@ -626,7 +631,7 @@ class PublicWhatsAppRedirectView(APIView):
         from django_ratelimit.core import is_ratelimited
         from rest_framework.exceptions import Throttled
 
-        if is_ratelimited(request=request, group="public_whatsapp_redirect", key="ip", rate="10/m", method="GET", increment=True):
+        if is_ratelimited(request=request, group="public_whatsapp_redirect", key=_proxy_ratelimit_key, rate="30/m", method="GET", increment=True):
             raise Throttled(detail="Too many requests. Please wait a minute.")
 
         try:
@@ -662,7 +667,7 @@ class PublicSendSmsView(APIView):
         from django_ratelimit.core import is_ratelimited
         from rest_framework.exceptions import Throttled
 
-        if is_ratelimited(request=request, group="public_send_sms", key="ip", rate="5/m", method="POST", increment=True):
+        if is_ratelimited(request=request, group="public_send_sms", key=_proxy_ratelimit_key, rate="15/m", method="POST", increment=True):
             raise Throttled(detail="Too many SMS alerts requested. Please wait a minute.")
 
         sid, token, from_num = _twilio_proxy_config()
