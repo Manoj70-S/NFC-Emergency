@@ -277,6 +277,9 @@ TWILIO_ACCOUNT_SID = config("TWILIO_ACCOUNT_SID", default="")
 TWILIO_AUTH_TOKEN = config("TWILIO_AUTH_TOKEN", default="")
 TWILIO_PHONE_NUMBER = config("TWILIO_PHONE_NUMBER", default="")
 TWILIO_WHATSAPP_NUMBER = config("TWILIO_WHATSAPP_NUMBER", default="")
+TWILIO_API_KEY_SID = config("TWILIO_API_KEY_SID", default="")
+TWILIO_API_KEY_SECRET = config("TWILIO_API_KEY_SECRET", default="")
+TWILIO_TWIML_APP_SID = config("TWILIO_TWIML_APP_SID", default="")
 
 # ── NVIDIA NIM Document Extraction (OpenAI-compatible) ───────────────────────
 NIM_BASE_URL = config("NIM_BASE_URL", default="https://integrate.api.nvidia.com/v1")

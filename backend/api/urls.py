@@ -41,6 +41,7 @@ from .views import (
     PublicTagView,
     PublicTagLocationView,
     PublicMaskedCallView,
+    PublicVoiceTokenView,
     TwilioVoiceWebhookView,
     RegenTokenView,
     RegisterView,
@@ -143,6 +144,11 @@ urlpatterns = [
         "public/<str:tag_token>/masked-call/",
         PublicMaskedCallView.as_view(),
         name="public-masked-call",
+    ),
+    path(
+        "public/<str:tag_token>/voice-token/",
+        PublicVoiceTokenView.as_view(),
+        name="public-voice-token",
     ),
     path(
         "telephony/twilio/voice/",

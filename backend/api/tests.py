@@ -2963,6 +2963,41 @@ class TwilioMaskedCallTests(TestCase):
         self.assertEqual(fb_resp.status_code, status.HTTP_200_OK)
         self.assertIn("<Number>+917022073579</Number>", fb_resp.content.decode())
 
+    @override_settings(
+        TWILIO_ACCOUNT_SID="AC_TEST_SID",
+        TWILIO_AUTH_TOKEN="test_auth_token",
+        TWILIO_PHONE_NUMBER="+16575347125",
+        TWILIO_API_KEY_SID="SK_TEST_KEY",
+        TWILIO_API_KEY_SECRET="test_key_secret_32_bytes_minimum!!",
+        TWILIO_TWIML_APP_SID="AP_TEST_APP",
+    )
+    def test_voice_token_and_webrtc_pincode_routing(self):
+        import jwt
+
+        tag_resp = APIClient().get(reverse("public-tag", kwargs={"tag_token": self.patient.tag_token}))
+        pin = tag_resp.data["emergency_contacts"][0]["phone"].split(",,")[1].rstrip("#")
+
+        tok_resp = APIClient().get(reverse("public-voice-token", kwargs={"tag_token": self.patient.tag_token}))
+        self.assertEqual(tok_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(tok_resp.data["virtual_number"], "+16575347125")
+
+        decoded = jwt.decode(
+            tok_resp.data["token"],
+            "test_key_secret_32_bytes_minimum!!",
+            algorithms=["HS256"],
+        )
+        self.assertEqual(decoded["iss"], "SK_TEST_KEY")
+        self.assertEqual(decoded["sub"], "AC_TEST_SID")
+        self.assertEqual(decoded["grants"]["voice"]["outgoing"]["application_sid"], "AP_TEST_APP")
+
+        # WebRTC TwiML App invokes webhook with PinCode parameter
+        hook_resp = APIClient().post(
+            reverse("twilio-voice-webhook"),
+            {"AccountSid": "AC_TEST_SID", "PinCode": pin},
+        )
+        self.assertEqual(hook_resp.status_code, status.HTTP_200_OK)
+        self.assertIn("<Number>+917022073579</Number>", hook_resp.content.decode())
+
 
 
 

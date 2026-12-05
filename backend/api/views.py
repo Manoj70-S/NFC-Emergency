@@ -513,6 +513,65 @@ class PublicMaskedCallView(APIView):
         return Response({"status": "calling", "virtual_number": from_num, "pin_code": session.pin_code})
 
 
+class PublicVoiceTokenView(APIView):
+    """GET /api/public/<tag_token>/voice-token/ — Short-lived Twilio WebRTC Voice token."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request, tag_token: str):
+        import secrets
+        import time
+        import jwt
+        from django_ratelimit.core import is_ratelimited
+        from rest_framework.exceptions import Throttled
+
+        if is_ratelimited(request=request, group="public_voice_token", key="ip", rate="10/m", method="GET", increment=True):
+            raise Throttled(detail="Too many voice token requests. Please wait a minute.")
+
+        sid, _, from_num = _twilio_proxy_config()
+        key_sid = (getattr(settings, "TWILIO_API_KEY_SID", "") or "").strip()
+        key_secret = (getattr(settings, "TWILIO_API_KEY_SECRET", "") or "").strip()
+        app_sid = (getattr(settings, "TWILIO_TWIML_APP_SID", "") or "").strip()
+        if not (sid and from_num and key_sid and key_secret and app_sid):
+            return Response({"detail": "Browser voice calling is not configured."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        try:
+            patient = resolve_patient_by_tag_token(tag_token)
+        except Patient.DoesNotExist:
+            raise Http404("Invalid or revoked HealthTag.")
+
+        if not patient.is_tag_active:
+            return Response({"detail": "This HealthTag is paused by the patient."}, status=status.HTTP_403_FORBIDDEN)
+
+        now_ts = int(time.time())
+        payload = {
+            "jti": f"{key_sid}-{now_ts}-{secrets.token_hex(4)}",
+            "iss": key_sid,
+            "sub": sid,
+            "nbf": now_ts,
+            "exp": now_ts + 1800,
+            "grants": {
+                "identity": f"healthtag_{patient.id}_{secrets.token_hex(3)}",
+                "voice": {
+                    "outgoing": {
+                        "application_sid": app_sid,
+                    }
+                },
+            },
+        }
+        token_str = jwt.encode(
+            payload,
+            key_secret,
+            algorithm="HS256",
+            headers={"typ": "JWT", "cty": "twilio-fpa;v=1"},
+        )
+        if isinstance(token_str, bytes):
+            token_str = token_str.decode("utf-8")
+
+        return Response({"token": token_str, "virtual_number": from_num})
+
+
 class TwilioVoiceWebhookView(APIView):
     """POST /api/telephony/twilio/voice/ — TwiML webhook bridging masked calls to real contact."""
 
@@ -520,7 +579,6 @@ class TwilioVoiceWebhookView(APIView):
     authentication_classes = []
 
     def post(self, request):
-        from datetime import timedelta
         from xml.sax.saxutils import escape
 
         sid, token, from_num = _twilio_proxy_config()
@@ -533,7 +591,8 @@ class TwilioVoiceWebhookView(APIView):
         now = timezone.now()
         session = None
         session_id = request.GET.get("session")
-        digits = "".join(ch for ch in str(request.data.get("Digits") or "") if ch.isdigit())
+        raw_digits = request.data.get("Digits") or request.data.get("PinCode") or ""
+        digits = "".join(ch for ch in str(raw_digits) if ch.isdigit())
 
         if session_id and session_id.isdigit():
             session = CallProxySession.objects.filter(id=int(session_id), expires_at__gt=now).first()
