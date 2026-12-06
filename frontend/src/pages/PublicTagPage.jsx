@@ -1217,7 +1217,7 @@ export default function PublicTagPage() {
                 const proxy = parseProxyPhone(row.contact.phone);
                 const dialHref = `tel:${proxy ? proxy.virtualNumber : row.contact.phone}`;
                 const displayPhone = proxy
-                  ? `${proxy.virtualNumber} · Internet Call (₹0 SIM)`
+                  ? proxy.virtualNumber
                   : row.showPlain
                     ? row.contact.phone
                     : maskPhoneNumber(row.contact.phone);
