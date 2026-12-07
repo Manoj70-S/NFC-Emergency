@@ -65,17 +65,19 @@ export const clearAuthSession = () => {
   localStorage.removeItem('user_data');
 };
 
-export async function apiRequest(endpoint, options = {}) {
-  let url;
+function buildApiUrl(endpoint) {
   if (endpoint.startsWith('http://') || endpoint.startsWith('https://')) {
-    url = endpoint;
-  } else {
-    // Strip trailing /api or /api/ from API_BASE to prevent /api/api double prefix
-    const base = API_BASE.replace(/\/api\/?$/, '');
-    const cleanPath = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
-    const normalizedPath = cleanPath.startsWith('/api/') ? cleanPath : `/api${cleanPath}`;
-    url = `${base}${normalizedPath}`;
+    return endpoint;
   }
+  // Strip trailing /api or /api/ from API_BASE to prevent /api/api double prefix
+  const base = API_BASE.replace(/\/api\/?$/, '');
+  const cleanPath = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  const normalizedPath = cleanPath.startsWith('/api/') ? cleanPath : `/api${cleanPath}`;
+  return `${base}${normalizedPath}`;
+}
+
+export async function apiRequest(endpoint, options = {}) {
+  const url = buildApiUrl(endpoint);
   const headers = {
     'Content-Type': 'application/json',
     'X-Device-Id': getDeviceId(),
@@ -113,31 +115,42 @@ export async function apiRequest(endpoint, options = {}) {
   return response;
 }
 
+let activeRefreshPromise = null;
+
 async function attemptTokenRefresh() {
+  if (activeRefreshPromise) return activeRefreshPromise;
+
   const refresh = getRefreshToken();
   if (!refresh) return false;
 
-  try {
-    const res = await fetch(`${API_BASE}/auth/refresh/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh }),
-    });
+  activeRefreshPromise = (async () => {
+    try {
+      const res = await fetch(buildApiUrl('/auth/refresh/'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh }),
+      });
 
-    if (res.ok) {
-      const data = await res.json();
-      if (data.access) {
-        localStorage.setItem('access_token', data.access);
-        if (data.refresh) localStorage.setItem('refresh_token', data.refresh);
-        return true;
+      if (res.ok) {
+        const data = await res.json();
+        if (data.access) {
+          localStorage.setItem('access_token', data.access);
+          if (data.refresh) localStorage.setItem('refresh_token', data.refresh);
+          return true;
+        }
       }
+    } catch (err) {
+      console.error('Token refresh failed', err);
     }
-  } catch (err) {
-    console.error('Token refresh failed', err);
-  }
 
-  clearAuthSession();
-  return false;
+    clearAuthSession();
+    window.dispatchEvent(new Event('auth-session-expired'));
+    return false;
+  })().finally(() => {
+    activeRefreshPromise = null;
+  });
+
+  return activeRefreshPromise;
 }
 
 export function getAuthenticatedDownloadUrl(url) {

@@ -20,6 +20,10 @@ export function AuthProvider({ children }) {
     const currentUser = getUserData();
     setUser(currentUser);
     setLoading(false);
+
+    const handleSessionExpired = () => setUser(null);
+    window.addEventListener('auth-session-expired', handleSessionExpired);
+    return () => window.removeEventListener('auth-session-expired', handleSessionExpired);
   }, []);
 
   const login = async (username, password) => {

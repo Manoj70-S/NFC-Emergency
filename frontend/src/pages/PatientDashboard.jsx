@@ -300,12 +300,6 @@ export default function PatientDashboard() {
           weight_kg: dashData.basic_health?.weight_kg?.value ?? '',
         });
       }
-      if (meBillsRes?.status === 'fulfilled' && meBillsRes.value.ok) {
-        setMeBills(await meBillsRes.value.json());
-      }
-      if (notifRes?.status === 'fulfilled' && notifRes.value.ok) {
-        setNotifications(await notifRes.value.json());
-      }
     } catch {
       setError('Failed to load profile data.');
     } finally {
@@ -425,12 +419,6 @@ export default function PatientDashboard() {
           height_cm: dashData.basic_health?.height_cm?.value ?? '',
           weight_kg: dashData.basic_health?.weight_kg?.value ?? '',
         });
-      }
-      if (meBillsRes?.status === 'fulfilled' && meBillsRes.value.ok) {
-        setMeBills(await meBillsRes.value.json());
-      }
-      if (notifRes?.status === 'fulfilled' && notifRes.value.ok) {
-        setNotifications(await notifRes.value.json());
       }
     } catch {
       // ignore background refresh error
@@ -809,14 +797,19 @@ export default function PatientDashboard() {
     setMessage(null);
     setError(null);
     try {
-      const res = await apiRequest('/patient/regen-token/', { method: 'POST' });
+      const res = await apiRequest('/patient/regen-token/', { method: 'POST', body: '{}' });
       if (res.ok) {
         const data = await res.json();
         setProfile((prev) => ({ ...prev, tag_token: data.tag_token }));
         await refreshDashboardOnly();
         setMessage('New NFC Tag Token generated! Reprogram your physical NFC wristband or sticker.');
       } else {
-        setError('Failed to regenerate NFC token.');
+        const err = await res.json().catch(() => ({}));
+        setError(
+          res.status === 401
+            ? 'Your session expired. Please sign out and sign in again.'
+            : (err.detail || 'Failed to regenerate NFC token.')
+        );
       }
     } catch {
       setError('Network error regenerating token.');
@@ -831,14 +824,19 @@ export default function PatientDashboard() {
     setMessage(null);
     setError(null);
     try {
-      const res = await apiRequest('/patient/report-lost/', { method: 'POST' });
+      const res = await apiRequest('/patient/report-lost/', { method: 'POST', body: '{}' });
       if (res.ok) {
         const data = await res.json();
         setProfile((prev) => ({ ...prev, tag_token: data.tag_token || data.new_token }));
         await refreshDashboardOnly();
         setMessage('LOST TAG REVOKED! Your old tag is now dead. A new token has been generated for your replacement tag.');
       } else {
-        setError('Failed to report lost tag.');
+        const err = await res.json().catch(() => ({}));
+        setError(
+          res.status === 401
+            ? 'Your session expired. Please sign out and sign in again.'
+            : (err.detail || 'Failed to report lost tag.')
+        );
       }
     } catch {
       setError('Network error reporting lost tag.');
