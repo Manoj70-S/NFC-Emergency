@@ -1,13 +1,14 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
+import { warmBackend } from './api/client';
 import Navbar from './components/Navbar';
 import ProtectedRoute from './components/ProtectedRoute';
 
 import HomePage from './pages/HomePage';
 import PublicTagPage from './pages/PublicTagPage';
+import DoctorLogin from './pages/DoctorLogin';
 
-const DoctorLogin = lazy(() => import('./pages/DoctorLogin'));
 const RegisterPage = lazy(() => import('./pages/RegisterPage'));
 const DoctorRecordView = lazy(() => import('./pages/DoctorRecordView'));
 const PatientDashboard = lazy(() => import('./pages/PatientDashboard'));
@@ -21,6 +22,10 @@ const FaceVerify = lazy(() => import('./pages/FaceVerify'));
 const FaceEnroll = lazy(() => import('./pages/FaceEnroll'));
 
 export default function App() {
+  useEffect(() => {
+    warmBackend();
+  }, []);
+
   return (
     <AuthProvider>
       <Router>

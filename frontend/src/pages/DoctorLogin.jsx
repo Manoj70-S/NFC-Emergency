@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { apiRequest } from '../api/client';
+import { apiRequest, getDeviceId, getDeviceName } from '../api/client';
 import {
   Lock,
   AlertCircle,
@@ -18,7 +18,7 @@ import Alert from '../components/ui/Alert';
 import Input from '../components/ui/Input';
 
 export default function DoctorLogin() {
-  const { login } = useAuth();
+  const { loginWithSession } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -38,68 +38,48 @@ export default function DoctorLogin() {
     setLoading(true);
 
     try {
-      // Step 1: Check if this user is a doctor
-      const docRes = await apiRequest('/doctor/login/', {
+      const res = await apiRequest('/auth/portal-login/', {
         method: 'POST',
-        body: JSON.stringify({ doctor_id: username, password }),
+        body: JSON.stringify({
+          username,
+          password,
+          device_id: getDeviceId(),
+          device_name: getDeviceName(),
+        }),
       });
-      const docData = await docRes.json();
+      const data = await res.json().catch(() => ({}));
 
-      if (docRes.ok) {
-        // Doctor account authenticated in Step 1! Store scoped token & single-use challenge nonce
-        sessionStorage.setItem('face_pending_token', docData.pending_token);
-        sessionStorage.setItem('face_doctor_name', `${docData.first_name} ${docData.last_name}`);
-        if (docData.challenge_nonce) {
-          sessionStorage.setItem('face_challenge_nonce', docData.challenge_nonce);
+      if (!res.ok) {
+        if (res.status === 403 && (data.waiting_for_approval || (data.detail && data.detail.includes('verification')))) {
+          setUnverifiedNotice(true);
+        } else {
+          setError(data.detail || 'Authentication failed. Please verify credentials.');
         }
-        if (docData.challenge_type || docData.challenge) {
-          sessionStorage.setItem('face_challenge', docData.challenge_type || docData.challenge);
+        setLoading(false);
+        return;
+      }
+
+      if (data.auth_flow === 'doctor_step1') {
+        sessionStorage.setItem('face_pending_token', data.pending_token);
+        sessionStorage.setItem('face_doctor_name', `${data.first_name} ${data.last_name}`);
+        if (data.challenge_nonce) {
+          sessionStorage.setItem('face_challenge_nonce', data.challenge_nonce);
         }
-        if (docData.challenge_prompt) {
-          sessionStorage.setItem('face_challenge_prompt', docData.challenge_prompt);
+        if (data.challenge_type || data.challenge) {
+          sessionStorage.setItem('face_challenge', data.challenge_type || data.challenge);
+        }
+        if (data.challenge_prompt) {
+          sessionStorage.setItem('face_challenge_prompt', data.challenge_prompt);
         }
         if (redirectPath) {
           sessionStorage.setItem('doctor_redirect_after_login', redirectPath);
         }
 
-        if (!docData.face_enrolled) {
-          // Initial login: Ask doctor to set face authorization
-          navigate('/doctor-face-enroll');
-        } else {
-          // When doctor enters again: Ask for face verification
-          navigate('/doctor-face-verify');
-        }
+        navigate(data.face_enrolled ? '/doctor-face-verify' : '/doctor-face-enroll');
         return;
       }
 
-      // Handle doctor-specific error states
-      if (docRes.status === 403) {
-        if (docData.detail && docData.detail.includes('locked')) {
-          setError(docData.detail);
-          setLoading(false);
-          return;
-        }
-        if (docData.waiting_for_approval || (docData.detail && docData.detail.includes('verification'))) {
-          setUnverifiedNotice(true);
-          setLoading(false);
-          return;
-        }
-      }
-    } catch {
-      // Non-doctor or network fallback
-    }
-
-    // Step 2: Non-doctor accounts (Patient, Receptionist, Claims Officer, Admin)
-    try {
-      const loggedUser = await login(username, password);
-
-      if (loggedUser.role === 'doctor') {
-        // STRICT SECURITY: Doctors cannot bypass face authentication!
-        setError('Doctor accounts require Two-Step Face Biometric Authentication. Please sign in via the face verification flow.');
-        setLoading(false);
-        return;
-      }
-
+      const loggedUser = loginWithSession(data);
       const roleHome = {
         patient: '/patient',
         receptionist: '/receptionist',
@@ -118,8 +98,8 @@ export default function DoctorLogin() {
           redirectPath.startsWith('/t/'));
 
       navigate(roleAllowedRedirect ? redirectPath : roleHome);
-    } catch (err) {
-      setError(err.message || 'Authentication failed. Please verify credentials.');
+    } catch {
+      setError('Network error while signing in. Please try again.');
     } finally {
       setLoading(false);
     }

@@ -533,7 +533,7 @@ class BedListView(APIView):
 
     def get(self, request):
         status_filter = (request.query_params.get("status") or "").strip().lower()
-        wards = Ward.objects.prefetch_related("beds__admissions__patient__user").all()
+        wards = Ward.objects.prefetch_related("beds__admissions__patient__user", "beds__admissions__bill").all()
         data = WardSerializer(wards, many=True).data
         if status_filter in ("free", "occupied", "cleaning"):
             for ward in data:
@@ -720,7 +720,7 @@ class MeBillListView(APIView):
     def get(self, request):
         bills = (
             Bill.objects.filter(Q(visit__patient__user=request.user) | Q(admission__patient__user=request.user))
-            .select_related("visit__patient__user", "admission__patient__user", "admission__bed__ward", "claim_consent", "insurer_submission")
+            .select_related("visit__patient__user", "visit__verification_check", "admission__patient__user", "admission__bed__ward", "claim_consent", "insurer_submission__claim_review__decision")
             .prefetch_related("items")
             .order_by("-created_at", "-id")
         )

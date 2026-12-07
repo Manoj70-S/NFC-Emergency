@@ -102,7 +102,7 @@ def _resolve_contacts_list(instance: Patient, include_names: bool) -> list[dict]
     Build up to 2 emergency contact dicts.
     When include_names=False (public view), return relation + phone + masked_name (never plain name).
     """
-    db_contacts = list(instance.emergency_contacts.all()[:2])
+    db_contacts = list(instance.emergency_contacts.all())[:2]
     by_phone = {c.phone: c for c in db_contacts if c.phone}
     contacts = []
 
@@ -1361,9 +1361,9 @@ _EMPTY_ALLERGY_TOKENS = {"", "none", "none reported", "no known allergies", "nka
 def collect_patient_allergies(patient: Patient, include_pending: bool = True) -> list[dict]:
     """Return deduplicated allergies across structured entries, uploaded reports, and medical records."""
     structured_qs = (
-        patient.structured_allergies.exclude(status=Allergy.STATUS_REJECTED)
+        patient.structured_allergies.select_related("document").exclude(status=Allergy.STATUS_REJECTED)
         if include_pending
-        else patient.structured_allergies.filter(status=Allergy.STATUS_CONFIRMED)
+        else patient.structured_allergies.select_related("document").filter(status=Allergy.STATUS_CONFIRMED)
     )
     items = list(AllergySerializer(structured_qs, many=True).data)
     seen_lower = {
@@ -1565,7 +1565,7 @@ class ClaimConsentSerializer(serializers.ModelSerializer):
 
 
 class NotificationSerializer(serializers.ModelSerializer):
-    bill_id = serializers.IntegerField(source="bill.id", read_only=True, allow_null=True)
+    bill_id = serializers.IntegerField(read_only=True, allow_null=True)
 
     class Meta:
         model = Notification
@@ -1582,7 +1582,7 @@ class BedSerializer(serializers.ModelSerializer):
         fields = ["id", "ward", "ward_name", "label", "status", "active_admission", "updated_at"]
 
     def get_active_admission(self, obj):
-        adm = obj.admissions.filter(status="ADMITTED").select_related("patient__user").first()
+        adm = next((a for a in obj.admissions.all() if a.status == "ADMITTED"), None)
         if not adm:
             return None
         return {

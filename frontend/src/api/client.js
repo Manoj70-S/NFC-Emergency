@@ -158,3 +158,16 @@ export function getAuthenticatedDownloadUrl(url) {
   }
   return finalUrl;
 }
+
+let lastBackendWarmAt = 0;
+
+/**
+ * Wake Render backend & pre-establish TLS in the background before interactive login/actions.
+ */
+export function warmBackend() {
+  const now = Date.now();
+  if (now - lastBackendWarmAt < 120000) return;
+  lastBackendWarmAt = now;
+  const base = API_BASE.replace(/\/api\/?$/, '');
+  fetch(`${base}/api/health/`, { method: 'GET', keepalive: true }).catch(() => {});
+}

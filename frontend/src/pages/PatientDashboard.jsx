@@ -105,7 +105,9 @@ export default function PatientDashboard() {
   const [scanAlerts, setScanAlerts] = useState([]);
   const [scanFromDate, setScanFromDate] = useState('');
   const [scanToDate, setScanToDate] = useState('');
+  const [showAllAlerts, setShowAllAlerts] = useState(false);
   const [accessLogs, setAccessLogs] = useState([]);
+  const [showAllAuditLogs, setShowAllAuditLogs] = useState(false);
   const [documents, setDocuments] = useState([]);
   const [docFile, setDocFile] = useState(null);
   const [docTitle, setDocTitle] = useState('');
@@ -241,21 +243,31 @@ export default function PatientDashboard() {
 
   const fetchAllData = async () => {
     setLoading(true);
+    // Load secondary audit history tabs in parallel without blocking initial portal paint
+    Promise.allSettled([apiRequest('/patient/scan-alerts/'), apiRequest('/patient/access-log/')])
+      .then(async ([alertRes, logRes]) => {
+        if (alertRes.status === 'fulfilled' && alertRes.value.ok) {
+          setScanAlerts(await alertRes.value.json());
+        }
+        if (logRes.status === 'fulfilled' && logRes.value.ok) {
+          setAccessLogs(await logRes.value.json());
+        }
+      })
+      .catch(() => {});
+
     try {
       const results = await Promise.allSettled([
         apiRequest('/me/'),
         apiRequest('/patient/contacts/'),
         apiRequest('/patient/records/'),
         apiRequest('/patient/admissions/'),
-        apiRequest('/patient/scan-alerts/'),
-        apiRequest('/patient/access-log/'),
         apiRequest('/patient/documents/'),
         apiRequest('/me/dashboard/'),
         apiRequest('/me/bills/'),
         apiRequest('/notifications/'),
       ]);
 
-      const [profRes, contRes, recRes, admRes, alertRes, logRes, docRes, dashRes, meBillsRes, notifRes] = results;
+      const [profRes, contRes, recRes, admRes, docRes, dashRes, meBillsRes, notifRes] = results;
 
       if (profRes.status === 'fulfilled' && profRes.value.ok) {
         const profData = await profRes.value.json();
@@ -275,12 +287,6 @@ export default function PatientDashboard() {
       }
       if (admRes.status === 'fulfilled' && admRes.value.ok) {
         setAdmissions(await admRes.value.json());
-      }
-      if (alertRes.status === 'fulfilled' && alertRes.value.ok) {
-        setScanAlerts(await alertRes.value.json());
-      }
-      if (logRes.status === 'fulfilled' && logRes.value.ok) {
-        setAccessLogs(await logRes.value.json());
       }
       if (docRes.status === 'fulfilled' && docRes.value.ok) {
         setDocuments(await docRes.value.json());
@@ -2302,7 +2308,7 @@ export default function PatientDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredScanAlerts.map((alt) => (
+                    {(showAllAlerts ? filteredScanAlerts : filteredScanAlerts.slice(0, 25)).map((alt) => (
                       <tr key={alt.id}>
                         <td>{new Date(alt.timestamp || alt.scanned_at).toLocaleString()}</td>
                         <td>
@@ -2336,6 +2342,13 @@ export default function PatientDashboard() {
                     ))}
                   </tbody>
                 </table>
+                {filteredScanAlerts.length > 25 && (
+                  <div style={{ marginTop: '10px', textAlign: 'center' }}>
+                    <Button type="button" variant="outline" size="sm" onClick={() => setShowAllAlerts((v) => !v)}>
+                      {showAllAlerts ? 'Show Recent 25' : `Show All (${filteredScanAlerts.length})`}
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
           </CardContent>
@@ -2386,7 +2399,7 @@ export default function PatientDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {accessLogs.map((log) => (
+                    {(showAllAuditLogs ? accessLogs : accessLogs.slice(0, 25)).map((log) => (
                       <tr key={log.id}>
                         <td><strong>{log.accessor_name || log.doctor_name}</strong></td>
                         <td><Badge variant="neutral" size="sm">{log.role || 'doctor'}</Badge></td>
@@ -2419,6 +2432,13 @@ export default function PatientDashboard() {
                     ))}
                   </tbody>
                 </table>
+                {accessLogs.length > 25 && (
+                  <div style={{ marginTop: '10px', textAlign: 'center' }}>
+                    <Button type="button" variant="outline" size="sm" onClick={() => setShowAllAuditLogs((v) => !v)}>
+                      {showAllAuditLogs ? 'Show Recent 25' : `Show All (${accessLogs.length})`}
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
           </CardContent>

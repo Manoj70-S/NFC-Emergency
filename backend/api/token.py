@@ -9,8 +9,111 @@ token — this keeps the token minimal and means role changes take effect on
 the next login.
 """
 
+from django.contrib.auth.models import User
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.views import TokenObtainPairView
+
+ROLE_PROFILE_RELATIONS = (
+    "doctor_profile",
+    "receptionist_profile",
+    "claims_officer_profile__company",
+    "insurer_reviewer_profile",
+    "patient_profile",
+)
+
+
+def _cached_related(obj, attr: str):
+    """Read a select_related OneToOne attribute without raising RelatedObjectDoesNotExist."""
+    try:
+        return getattr(obj, attr)
+    except Exception:
+        return None
+
+
+def build_role_token_payload(user: User, data: dict | None = None, request=None) -> dict:
+    """Attach role metadata (and register doctor device if applicable) from preloaded profiles."""
+    payload = dict(data or {})
+
+    doctor = _cached_related(user, "doctor_profile")
+    receptionist = _cached_related(user, "receptionist_profile")
+    officer = _cached_related(user, "claims_officer_profile")
+    insurer_reviewer = _cached_related(user, "insurer_reviewer_profile")
+    patient = _cached_related(user, "patient_profile")
+
+    if user.is_staff or user.is_superuser:
+        role = "admin"
+    elif doctor is not None:
+        role = "doctor"
+    elif receptionist is not None:
+        role = "receptionist"
+        payload["is_verified"] = receptionist.is_verified
+    elif officer is not None:
+        role = "claims_officer"
+        payload["is_verified"] = officer.is_verified
+        payload["insurance_company_id"] = officer.company.id
+        payload["insurance_company_code"] = officer.company.code
+        payload["insurance_company_name"] = officer.company.name
+    elif insurer_reviewer is not None:
+        role = "insurer_reviewer"
+        payload["is_verified"] = insurer_reviewer.is_verified
+    elif patient is not None:
+        role = "patient"
+    else:
+        role = "unknown"
+
+    payload["role"] = role
+    payload["user_id"] = user.pk
+    payload["username"] = user.username
+    payload["first_name"] = user.first_name
+    payload["last_name"] = user.last_name
+    if role == "admin":
+        payload["is_verified"] = True
+
+    if role == "doctor" and doctor is not None:
+        payload["is_verified"] = doctor.is_verified
+
+        if request:
+            from .models import DoctorDevice
+            device_id = (
+                request.data.get("device_id")
+                or request.META.get("HTTP_X_DEVICE_ID")
+            )
+            device_name = (
+                request.data.get("device_name")
+                or request.META.get("HTTP_X_DEVICE_NAME", "")
+            )
+            user_agent = request.META.get("HTTP_USER_AGENT", "")
+            ip = (
+                request.META.get("HTTP_X_FORWARDED_FOR", "").split(",")[0].strip()
+                or request.META.get("REMOTE_ADDR")
+            )
+
+            if device_id:
+                device, created = DoctorDevice.objects.get_or_create(
+                    doctor=doctor,
+                    device_id=device_id,
+                    defaults={
+                        "device_name": device_name or "Doctor Device",
+                        "user_agent": user_agent,
+                        "ip_address": ip,
+                    },
+                )
+                if device.is_revoked:
+                    from rest_framework.exceptions import AuthenticationFailed
+                    raise AuthenticationFailed(
+                        "This doctor device has been revoked by an administrator."
+                    )
+                if not created:
+                    if device_name and not device.device_name:
+                        device.device_name = device_name
+                    device.ip_address = ip
+                    device.user_agent = user_agent
+                    device.save(update_fields=["last_used_at", "ip_address", "user_agent", "device_name"])
+
+                payload["device_id"] = device_id
+                payload["device_registered"] = True
+
+    return payload
 
 
 class RoleTokenObtainPairSerializer(TokenObtainPairSerializer):
@@ -34,89 +137,9 @@ class RoleTokenObtainPairSerializer(TokenObtainPairSerializer):
 
     def validate(self, attrs):
         data = super().validate(attrs)
-        user = self.user
-
-        # Determine role
-        if user.is_staff or user.is_superuser:
-            role = "admin"
-        elif hasattr(user, "doctor_profile"):
-            role = "doctor"
-        elif hasattr(user, "receptionist_profile"):
-            role = "receptionist"
-            data["is_verified"] = user.receptionist_profile.is_verified
-        elif hasattr(user, "claims_officer_profile"):
-            role = "claims_officer"
-            officer = user.claims_officer_profile
-            data["is_verified"] = officer.is_verified
-            data["insurance_company_id"] = officer.company.id
-            data["insurance_company_code"] = officer.company.code
-            data["insurance_company_name"] = officer.company.name
-        elif hasattr(user, "insurer_reviewer_profile"):
-            # Demo-only role for simulated insurer review
-            role = "insurer_reviewer"
-            data["is_verified"] = user.insurer_reviewer_profile.is_verified
-        elif hasattr(user, "patient_profile"):
-            role = "patient"
-        else:
-            role = "unknown"
-
-        data["role"] = role
-        data["user_id"] = user.pk
-        data["username"] = user.username
-        data["first_name"] = user.first_name
-        data["last_name"] = user.last_name
-        if role == "admin":
-            data["is_verified"] = True
-
-        if role == "doctor":
-            doctor = user.doctor_profile
-            data["is_verified"] = doctor.is_verified
-
-            # Register / verify doctor device
-            request = self.context.get("request")
-            if request:
-                from .models import DoctorDevice
-                device_id = (
-                    request.data.get("device_id")
-                    or request.META.get("HTTP_X_DEVICE_ID")
-                )
-                device_name = (
-                    request.data.get("device_name")
-                    or request.META.get("HTTP_X_DEVICE_NAME", "")
-                )
-                user_agent = request.META.get("HTTP_USER_AGENT", "")
-                ip = (
-                    request.META.get("HTTP_X_FORWARDED_FOR", "").split(",")[0].strip()
-                    or request.META.get("REMOTE_ADDR")
-                )
-
-                if device_id:
-                    device, created = DoctorDevice.objects.get_or_create(
-                        doctor=doctor,
-                        device_id=device_id,
-                        defaults={
-                            "device_name": device_name or "Doctor Device",
-                            "user_agent": user_agent,
-                            "ip_address": ip,
-                        },
-                    )
-                    if device.is_revoked:
-                        from rest_framework.exceptions import AuthenticationFailed
-                        raise AuthenticationFailed(
-                            "This doctor device has been revoked by an administrator."
-                        )
-                    # Update metadata on subsequent logins
-                    if not created:
-                        if device_name and not device.device_name:
-                            device.device_name = device_name
-                        device.ip_address = ip
-                        device.user_agent = user_agent
-                        device.save(update_fields=["last_used_at", "ip_address", "user_agent", "device_name"])
-
-                    data["device_id"] = device_id
-                    data["device_registered"] = True
-
-        return data
+        # Fetch all 5 optional role profiles in one JOIN query instead of 5 sequential queries.
+        user = User.objects.select_related(*ROLE_PROFILE_RELATIONS).get(pk=self.user.pk)
+        return build_role_token_payload(user, data=data, request=self.context.get("request"))
 
 
 class RoleTokenObtainPairView(TokenObtainPairView):

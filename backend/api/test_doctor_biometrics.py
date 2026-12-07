@@ -736,3 +736,37 @@ class LowMemorySFaceBiometricTests(TestCase):
 
             mock_fasnet.assert_not_called()
             mock_arcface.assert_not_called()
+
+
+class PortalLoginTests(TestCase):
+    """Single-round-trip portal login keeps Step-1 biometric enforcement for doctors."""
+
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+        self.patient_user, _ = make_patient(username="portal_pat")
+        self.patient_user.set_password("PortalPass123!")
+        self.patient_user.save()
+
+        self.doc_user, self.doc = make_doctor(username="portal_doc", is_verified=True)
+        self.doc.licence_verified = True
+        self.doc.save()
+        self.doc_user.set_password("PortalPass123!")
+        self.doc_user.save()
+
+    def test_patient_gets_direct_jwt_and_doctor_requires_face_step1(self):
+        url = reverse("auth-portal-login")
+        pat_res = self.client.post(url, {"username": "portal_pat", "password": "PortalPass123!"}, format="json")
+        self.assertEqual(pat_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(pat_res.data["auth_flow"], "direct_jwt")
+        self.assertEqual(pat_res.data["role"], "patient")
+        self.assertIn("access", pat_res.data)
+
+        doc_res = self.client.post(url, {"username": "portal_doc", "password": "PortalPass123!"}, format="json")
+        self.assertEqual(doc_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(doc_res.data["auth_flow"], "doctor_step1")
+        self.assertIn("pending_token", doc_res.data)
+        self.assertNotIn("access", doc_res.data)
+
+        bad_res = self.client.post(url, {"username": "portal_pat", "password": "WrongPassword!"}, format="json")
+        self.assertEqual(bad_res.status_code, status.HTTP_401_UNAUTHORIZED)

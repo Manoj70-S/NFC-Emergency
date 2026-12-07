@@ -26,9 +26,9 @@ import logging
 from datetime import timedelta
 
 from django.conf import settings
-from django.contrib.auth import authenticate
 from django.contrib.auth.models import User
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
@@ -36,6 +36,8 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
+
+from .token import ROLE_PROFILE_RELATIONS, _cached_related, build_role_token_payload
 
 from .biometric_service import (
     get_active_model_name,
@@ -392,6 +394,79 @@ def _record_failed_attempt(profile: DoctorBiometricProfile, doctor: Doctor) -> t
 
 # ── Views ────────────────────────────────────────────────────────────────────
 
+def _authenticate_portal_user(identifier: str, password: str, *, include_all_roles: bool = False) -> User | None:
+    """Resolve user by license, username, or email in minimal queries and verify password once."""
+    relations = ROLE_PROFILE_RELATIONS if include_all_roles else ("doctor_profile",)
+    doc_by_lic = Doctor.objects.select_related(*(f"user__{rel}" for rel in relations)).filter(
+        license_no__iexact=identifier
+    ).first()
+    if doc_by_lic:
+        candidate = doc_by_lic.user
+    else:
+        candidates = list(
+            User.objects.select_related(*relations)
+            .filter(Q(username=identifier) | Q(email__iexact=identifier))[:2]
+        )
+        candidate = next((u for u in candidates if u.username == identifier), candidates[0] if candidates else None)
+
+    if candidate and candidate.is_active and candidate.check_password(password):
+        return candidate
+    if not candidate:
+        User().set_password(password)
+    return None
+
+
+def _build_doctor_step1_response(user: User, doctor: Doctor, request) -> Response:
+    """Validate doctor approval/lockout and issue Step-1 biometric pending_token + challenge."""
+    if not (doctor.is_verified and doctor.licence_verified):
+        return Response(
+            {
+                "detail": "Waiting for admin approval. Your medical license is pending administrator verification.",
+                "waiting_for_approval": True,
+                "is_approved": bool(doctor.is_verified),
+                "licence_verified": bool(doctor.licence_verified),
+            },
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    profile = _get_or_init_profile(doctor)
+    lock_resp = _check_progressive_lockout(profile, doctor)
+    if lock_resp is not None:
+        return lock_resp
+
+    is_enrolled = _check_is_active_arcface_enrolled(doctor, profile)
+    if doctor.face_enrolled != is_enrolled:
+        doctor.face_enrolled = is_enrolled
+        doctor.save(update_fields=["face_enrolled"])
+
+    challenge_purpose = "verify" if is_enrolled else "enroll"
+    ch_obj, raw_nonce, prompt = DoctorFaceChallenge.issue_for_doctor(doctor, purpose=challenge_purpose)
+    pending_token = generate_pending_token(user.pk)
+    trigger_background_warmup()
+
+    _log_auth_audit(user, AuthAuditLog.STEP_PASSWORD, True, request, "password_ok")
+    return Response(
+        {
+            "auth_flow": "doctor_step1",
+            "pending_token": pending_token,
+            "challenge_nonce": raw_nonce,
+            "challenge_type": ch_obj.challenge_type,
+            "challenge": ch_obj.challenge_type,
+            "challenge_prompt": prompt,
+            "challenge_expires_at": ch_obj.expires_at.isoformat(),
+            "face_enrolled": is_enrolled,
+            "enrollment_status": profile.enrollment_status,
+            "consent_status": profile.consent_status,
+            "user_id": user.pk,
+            "username": user.username,
+            "first_name": user.first_name,
+            "last_name": user.last_name,
+            "license_no": doctor.license_no,
+        },
+        status=status.HTTP_200_OK,
+    )
+
+
 class DoctorPasswordLoginView(APIView):
     """
     Step 1 of Doctor Auth: Email / medical licence / username + password.
@@ -409,20 +484,10 @@ class DoctorPasswordLoginView(APIView):
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-        identifier = serializer.validated_data["identifier"]
-        password = serializer.validated_data["password"]
-
-        user = None
-        doc_by_lic = Doctor.objects.select_related("user").filter(license_no__iexact=identifier).first()
-        if doc_by_lic:
-            user = authenticate(request, username=doc_by_lic.user.username, password=password)
-        if user is None:
-            u_by_email = User.objects.filter(email__iexact=identifier).first()
-            if u_by_email:
-                user = authenticate(request, username=u_by_email.username, password=password)
-        if user is None:
-            user = authenticate(request, username=identifier, password=password)
-
+        user = _authenticate_portal_user(
+            serializer.validated_data["identifier"],
+            serializer.validated_data["password"],
+        )
         if user is None:
             _log_auth_audit(None, AuthAuditLog.STEP_PASSWORD, False, request, "bad_credentials")
             return Response(
@@ -430,7 +495,7 @@ class DoctorPasswordLoginView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
-        doctor = getattr(user, "doctor_profile", None)
+        doctor = _cached_related(user, "doctor_profile")
         if doctor is None:
             _log_biometric_event(
                 doctor=None,
@@ -443,52 +508,49 @@ class DoctorPasswordLoginView(APIView):
             )
             return Response({"detail": "User does not have a doctor profile."}, status=status.HTTP_403_FORBIDDEN)
 
-        if not (doctor.is_verified and doctor.licence_verified):
+        return _build_doctor_step1_response(user, doctor, request)
+
+
+class PortalLoginView(APIView):
+    """
+    Single-round-trip unified login for /login:
+    - Doctors receive the Step-1 biometric pending_token (never a bypass JWT).
+    - Non-doctors receive RoleTokenObtainPair JWTs without a wasted /doctor/login/ round-trip.
+    """
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = DoctorLoginSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        user = _authenticate_portal_user(
+            serializer.validated_data["identifier"],
+            serializer.validated_data["password"],
+            include_all_roles=True,
+        )
+        if user is None:
             return Response(
-                {
-                    "detail": "Waiting for admin approval. Your medical license is pending administrator verification.",
-                    "waiting_for_approval": True,
-                    "is_approved": bool(doctor.is_verified),
-                    "licence_verified": bool(doctor.licence_verified),
-                },
-                status=status.HTTP_403_FORBIDDEN,
+                {"detail": "Invalid credentials. Please check your username and password."},
+                status=status.HTTP_401_UNAUTHORIZED,
             )
 
-        profile = _get_or_init_profile(doctor)
-        lock_resp = _check_progressive_lockout(profile, doctor)
-        if lock_resp is not None:
-            return lock_resp
+        doctor = _cached_related(user, "doctor_profile")
+        if doctor is not None:
+            return _build_doctor_step1_response(user, doctor, request)
 
-        is_enrolled = _check_is_active_arcface_enrolled(doctor, profile)
-        if doctor.face_enrolled != is_enrolled:
-            doctor.face_enrolled = is_enrolled
-            doctor.save(update_fields=["face_enrolled"])
-
-        challenge_purpose = "verify" if is_enrolled else "enroll"
-        ch_obj, raw_nonce, prompt = DoctorFaceChallenge.issue_for_doctor(doctor, purpose=challenge_purpose)
-        pending_token = generate_pending_token(user.pk)
-        trigger_background_warmup()
-
-        _log_auth_audit(user, AuthAuditLog.STEP_PASSWORD, True, request, "password_ok")
-        return Response(
-            {
-                "pending_token": pending_token,
-                "challenge_nonce": raw_nonce,
-                "challenge_type": ch_obj.challenge_type,
-                "challenge": ch_obj.challenge_type,
-                "challenge_prompt": prompt,
-                "challenge_expires_at": ch_obj.expires_at.isoformat(),
-                "face_enrolled": is_enrolled,
-                "enrollment_status": profile.enrollment_status,
-                "consent_status": profile.consent_status,
-                "user_id": user.pk,
-                "username": user.username,
-                "first_name": user.first_name,
-                "last_name": user.last_name,
-                "license_no": doctor.license_no,
+        refresh = RefreshToken.for_user(user)
+        payload = build_role_token_payload(
+            user,
+            data={
+                "auth_flow": "direct_jwt",
+                "refresh": str(refresh),
+                "access": str(refresh.access_token),
             },
-            status=status.HTTP_200_OK,
+            request=request,
         )
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class DoctorFaceLivenessView(APIView):

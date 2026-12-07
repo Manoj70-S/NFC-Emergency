@@ -116,6 +116,7 @@ from .insurer_views import (
 )
 from .face_views import (
     DoctorPasswordLoginView,
+    PortalLoginView,
     DoctorFaceEnrollView,
     DoctorFaceReEnrollView,
     DoctorFaceVerifyView,
@@ -183,6 +184,7 @@ urlpatterns = [
     # ── Auth ──────────────────────────────────────────────────────────────────
     path("auth/register/", RegisterView.as_view(), name="auth-register"),
     path("auth/login/", RoleTokenObtainPairView.as_view(), name="auth-login"),
+    path("auth/portal-login/", PortalLoginView.as_view(), name="auth-portal-login"),
     path("auth/refresh/", TokenRefreshView.as_view(), name="auth-refresh"),
     path("auth/logout/", TokenBlacklistView.as_view(), name="auth-logout"),
 

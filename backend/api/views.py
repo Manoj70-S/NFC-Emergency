@@ -2083,7 +2083,7 @@ class AccessLogView(generics.ListAPIView):
             return AccessLog.objects.none()
         # check_object_permissions for list view — owner check via patient
         self.check_object_permissions(self.request, patient)
-        return patient.access_logs.all()
+        return patient.access_logs.select_related("doctor__user", "user", "device").all()
 
 
 class PatientAISummaryView(APIView):
@@ -2744,7 +2744,7 @@ class PatientAdmissionListView(APIView):
             raise PermissionDenied("No patient profile found for this user.")
 
         admissions = Admission.objects.filter(patient=patient).select_related(
-            "doctor", "doctor__user", "bill"
+            "doctor", "doctor__user", "bill", "bill__claim__insurance_company", "bill__claim__policy"
         ).prefetch_related("bill__items")
 
         serializer = PatientAdmissionSerializer(admissions, many=True)
@@ -2760,7 +2760,7 @@ class PatientAdmissionDetailView(APIView):
 
     def get(self, request, pk):
         admission = get_object_or_404(
-            Admission.objects.select_related("doctor", "doctor__user", "bill").prefetch_related("bill__items"),
+            Admission.objects.select_related("doctor", "doctor__user", "bill", "bill__claim__insurance_company", "bill__claim__policy").prefetch_related("bill__items"),
             pk=pk,
         )
         self.check_object_permissions(request, admission)
@@ -2867,9 +2867,9 @@ def _get_authenticated_patient(request) -> Patient:
 
 
 def _build_dashboard_payload(patient: Patient) -> dict:
-    confirmed_allergies = patient.structured_allergies.filter(status=Allergy.STATUS_CONFIRMED)
-    pending_changes = patient.pending_changes.filter(status=PendingChange.STATUS_PENDING)
-    visits = patient.clinical_visits.select_related("doctor__user").all()
+    confirmed_allergies = patient.structured_allergies.filter(status=Allergy.STATUS_CONFIRMED).select_related("document")
+    pending_changes = patient.pending_changes.filter(status=PendingChange.STATUS_PENDING).select_related("document")
+    visits = patient.clinical_visits.select_related("doctor__user").prefetch_related("prescriptions").all()
     documents = patient.uploaded_documents.all()
     logs = patient.access_logs.all()[:50]
 
@@ -3998,7 +3998,7 @@ class BillingQueueView(APIView):
                 "admission__patient__user",
                 "admission__bed__ward",
                 "claim_consent",
-                "insurer_submission",
+                "insurer_submission__claim_review__decision",
             )
             .prefetch_related("items")
             .order_by("-created_at", "-id")
