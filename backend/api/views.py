@@ -232,8 +232,7 @@ class PublicTagView(APIView):
         if alerts:
             ScanAlert.objects.bulk_create(alerts)
 
-        proxy_phones = _issue_proxy_phones(patient)
-        serializer = PublicPatientSerializer(patient, context={"proxy_phones": proxy_phones})
+        serializer = PublicPatientSerializer(patient)
         resp = Response(serializer.data)
         resp["X-Robots-Tag"] = "noindex, nofollow"
         return resp

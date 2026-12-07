@@ -38,9 +38,6 @@ import {
   Globe,
   ChevronDown,
   Check,
-  Mic,
-  MicOff,
-  PhoneOff,
 } from 'lucide-react';
 
 import Button from '../components/ui/Button';
@@ -159,14 +156,6 @@ function maskPhoneNumber(phone) {
   return `${prefix}•••••• ${last4}`;
 }
 
-function parseProxyPhone(phone) {
-  if (!phone || !phone.includes(',,')) return null;
-  const [virtualNumber, pinRaw] = phone.split(',,');
-  const pin = (pinRaw || '').replace(/#/g, '').trim();
-  if (!virtualNumber || !pin) return null;
-  return { virtualNumber: virtualNumber.trim(), pin };
-}
-
 export default function PublicTagPage() {
   const { token } = useParams();
   const navigate = useNavigate();
@@ -190,124 +179,6 @@ export default function PublicTagPage() {
   const [gpsSentNotice, setGpsSentNotice] = useState(null);
   const [smsSending, setSmsSending] = useState(false);
   const [smsError, setSmsError] = useState(null);
-  const [voicePhase, setVoicePhase] = useState('idle'); // idle | connecting | ringing | connected
-  const [voiceContactIdx, setVoiceContactIdx] = useState(null);
-  const [voiceMuted, setVoiceMuted] = useState(false);
-  const [voiceStatus, setVoiceStatus] = useState(null);
-  const [voiceError, setVoiceError] = useState(null);
-  const voiceDeviceRef = useRef(null);
-  const voiceCallRef = useRef(null);
-
-  useEffect(() => {
-    return () => {
-      try {
-        voiceCallRef.current?.disconnect();
-        voiceDeviceRef.current?.destroy();
-      } catch {
-        // ignore cleanup errors on unmount
-      }
-    };
-  }, []);
-
-  const endBrowserCall = () => {
-    try {
-      voiceCallRef.current?.disconnect();
-    } catch {
-      // ignore disconnect error
-    }
-    voiceCallRef.current = null;
-    setVoicePhase('idle');
-    setVoiceContactIdx(null);
-    setVoiceMuted(false);
-    setVoiceStatus(null);
-  };
-
-  const toggleBrowserMute = () => {
-    const call = voiceCallRef.current;
-    if (!call) return;
-    const nextMuted = !voiceMuted;
-    call.mute(nextMuted);
-    setVoiceMuted(nextMuted);
-  };
-
-  const startBrowserMaskedCall = async (idx, title, proxy) => {
-    if (!proxy?.pin) return;
-    setVoiceError(null);
-
-    if (voicePhase !== 'idle' && voiceContactIdx === idx) {
-      endBrowserCall();
-      return;
-    }
-    if (voiceCallRef.current) {
-      endBrowserCall();
-    }
-
-    setVoiceContactIdx(idx);
-    setVoicePhase('connecting');
-    setVoiceStatus(`Connecting over internet via ${proxy.virtualNumber}...`);
-
-    try {
-      const [tokenRes, sdk] = await Promise.all([
-        fetch(`${API_BASE}/public/${token}/voice-token/`),
-        import('@twilio/voice-sdk'),
-      ]);
-      const tokenData = await tokenRes.json().catch(() => ({}));
-      if (!tokenRes.ok || !tokenData.token) {
-        throw new Error(tokenData.detail || 'Could not authorize browser voice call.');
-      }
-
-      const { Device } = sdk;
-      let device = voiceDeviceRef.current;
-      if (!device) {
-        device = new Device(tokenData.token, { closeProtection: true });
-        device.on('error', (err) => {
-          setVoiceError(err?.message || 'Browser voice connection error.');
-          setVoicePhase('idle');
-          setVoiceContactIdx(null);
-        });
-        voiceDeviceRef.current = device;
-      } else {
-        device.updateToken(tokenData.token);
-      }
-
-      const call = await device.connect({ params: { PinCode: proxy.pin } });
-      voiceCallRef.current = call;
-
-      const clearCall = (endedMsg) => {
-        if (voiceCallRef.current === call) {
-          voiceCallRef.current = null;
-          setVoicePhase('idle');
-          setVoiceContactIdx(null);
-          setVoiceMuted(false);
-          setVoiceStatus(endedMsg || null);
-        }
-      };
-
-      call.on('ringing', () => {
-        setVoicePhase('ringing');
-        setVoiceStatus(`Ringing ${title} (showing ${proxy.virtualNumber})...`);
-      });
-      call.on('accept', () => {
-        setVoicePhase('connected');
-        setVoiceStatus(`Connected to ${title} via ${proxy.virtualNumber}`);
-      });
-      call.on('disconnect', () => clearCall('Call ended.'));
-      call.on('cancel', () => clearCall('Call cancelled.'));
-      call.on('error', (err) => {
-        clearCall(null);
-        setVoiceError(
-          err?.message || 'Internet call failed. Please allow microphone access and try again.',
-        );
-      });
-    } catch (err) {
-      setVoicePhase('idle');
-      setVoiceContactIdx(null);
-      setVoiceStatus(null);
-      setVoiceError(
-        err?.message || 'Could not start internet call. Please allow microphone access and try again.',
-      );
-    }
-  };
 
   // Feature 2: Multi-Language Vernacular Switch (default: English, via compact top-right badge)
   const [selectedLang, setSelectedLang] = useState('en');
@@ -559,9 +430,7 @@ export default function PublicTagPage() {
   const handleShareGps = async (channel) => {
     const contact = patient?.emergency_contacts?.[0];
     if (!contact?.phone) return;
-    const proxy = parseProxyPhone(contact.phone);
-    const smsRaw = proxy ? proxy.virtualNumber : contact.phone;
-    const cleanSms = smsRaw.replace(/[^\d+]/g, '');
+    const cleanSms = contact.phone.replace(/[^\d+]/g, '');
 
     const mapsUrl = gpsCoords
       ? `https://maps.google.com/?q=${gpsCoords.latitude},${gpsCoords.longitude}`
@@ -576,34 +445,32 @@ export default function PublicTagPage() {
       window.open(`${API_BASE}/public/${token}/whatsapp/${gpsQuery}`, '_blank', 'noopener,noreferrer');
       setGpsSentNotice('Opening WhatsApp with pre-filled live location...');
     } else if (channel === 'sms') {
-      if (proxy) {
-        if (smsSending) return;
-        setSmsError(null);
-        setSmsSending(true);
-        try {
-          const res = await fetch(`${API_BASE}/public/${token}/send-sms/`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(
-              gpsCoords ? { latitude: gpsCoords.latitude, longitude: gpsCoords.longitude } : {},
-            ),
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            setSmsError(data.detail || 'Could not send GPS alert via virtual SMS.');
-          } else {
-            setGpsSentNotice(`Live location SMS sent via virtual number (${data.virtual_number}).`);
-          }
-        } catch {
-          setSmsError('Network error sending virtual SMS.');
-        } finally {
-          setSmsSending(false);
+      if (smsSending) return;
+      setSmsError(null);
+      setSmsSending(true);
+      try {
+        const res = await fetch(`${API_BASE}/public/${token}/send-sms/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            gpsCoords ? { latitude: gpsCoords.latitude, longitude: gpsCoords.longitude } : {},
+          ),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 503) {
+          const isApple = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent) && !window.MSStream;
+          const delim = isApple ? '&' : '?';
+          window.location.href = `sms:${cleanSms}${delim}body=${encodeURIComponent(alertText)}`;
+          setGpsSentNotice('Opening SMS app with pre-filled live location...');
+        } else if (!res.ok) {
+          setSmsError(data.detail || 'Could not send GPS alert via virtual SMS.');
+        } else {
+          setGpsSentNotice(`Live location SMS sent via virtual number (${data.virtual_number}).`);
         }
-      } else {
-        const isApple = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent) && !window.MSStream;
-        const delim = isApple ? '&' : '?';
-        window.location.href = `sms:${cleanSms}${delim}body=${encodeURIComponent(alertText)}`;
-        setGpsSentNotice('Opening SMS app with pre-filled live location...');
+      } catch {
+        setSmsError('Network error sending virtual SMS.');
+      } finally {
+        setSmsSending(false);
       }
     }
     setTimeout(() => setGpsSentNotice(null), 5000);
@@ -1213,113 +1080,12 @@ export default function PublicTagPage() {
               },
             ]
               .filter(Boolean)
-              .map((row, idx) => {
-                const proxy = parseProxyPhone(row.contact.phone);
-                const dialHref = `tel:${proxy ? proxy.virtualNumber : row.contact.phone}`;
-                const displayPhone = proxy
-                  ? proxy.virtualNumber
-                  : row.showPlain
-                    ? row.contact.phone
-                    : maskPhoneNumber(row.contact.phone);
-
-                if (proxy) {
-                  const isThisCall = voiceContactIdx === idx && voicePhase !== 'idle';
-                  const callPillLabel = isThisCall
-                    ? voicePhase === 'connected'
-                      ? 'Connected'
-                      : voicePhase === 'ringing'
-                        ? 'Ringing...'
-                        : 'Connecting...'
-                    : 'Call';
-                  return (
-                    <div
-                      key={row.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '10px',
-                        padding: '14px 4px',
-                        marginTop: idx === 0 ? '8px' : 0,
-                        borderTop: idx > 0 ? '1px solid #E2E8F0' : 'none',
-                        color: '#334155',
-                      }}
-                    >
-                      <button
-                        type="button"
-                        id={row.id}
-                        onClick={() => startBrowserMaskedCall(idx, row.title, proxy)}
-                        aria-label={`Call emergency contact (${row.contact.relation}) over internet via ${proxy.virtualNumber}`}
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '12px',
-                          background: 'none',
-                          border: 'none',
-                          padding: 0,
-                          textAlign: 'left',
-                          cursor: 'pointer',
-                          color: '#334155',
-                        }}
-                      >
-                        <div
-                          style={{
-                            width: '36px',
-                            height: '36px',
-                            borderRadius: '10px',
-                            backgroundColor: isThisCall ? '#DCFCE7' : '#F1F5F9',
-                            color: isThisCall ? '#15803D' : '#334155',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            flexShrink: 0,
-                          }}
-                        >
-                          <Phone size={17} aria-hidden="true" />
-                        </div>
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 700, fontSize: '15px', color: '#334155', lineHeight: 1.25 }}>
-                            {row.title}
-                          </div>
-                          <div style={{ fontSize: '13px', color: '#334155', opacity: 0.8, marginTop: '2px' }}>
-                            {row.contact.relation}
-                            {row.contact.masked_name ? ` · ${row.contact.masked_name}` : ''}
-                            {' · '}
-                            {displayPhone}
-                          </div>
-                        </div>
-                      </button>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                        <button
-                          type="button"
-                          onClick={() => startBrowserMaskedCall(idx, row.title, proxy)}
-                          style={{
-                            backgroundColor: isThisCall ? '#16A34A' : '#0284C7',
-                            border: 'none',
-                            borderRadius: '999px',
-                            padding: '6px 13px',
-                            color: '#FFFFFF',
-                            fontSize: '12px',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {callPillLabel}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                }
-
-                return (
+              .map((row, idx) => (
                 <a
                   key={row.id}
-                  href={dialHref}
+                  href={`tel:${row.contact.phone}`}
                   id={row.id}
-                  aria-label={`Call emergency contact (${row.contact.relation}) via ${row.contact.phone}`}
+                  aria-label={`Call emergency contact (${row.contact.relation}) at ${row.contact.phone}`}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -1356,7 +1122,7 @@ export default function PublicTagPage() {
                         {row.contact.relation}
                         {row.contact.masked_name ? ` · ${row.contact.masked_name}` : ''}
                         {' · '}
-                        {displayPhone}
+                        {row.showPlain ? row.contact.phone : maskPhoneNumber(row.contact.phone)}
                       </div>
                     </div>
                   </div>
@@ -1403,73 +1169,7 @@ export default function PublicTagPage() {
                     </span>
                   </div>
                 </a>
-                );
-              })}
-
-            {(voicePhase !== 'idle' || voiceStatus || voiceError) && (
-              <div
-                style={{
-                  marginTop: '10px',
-                  padding: '10px 12px',
-                  borderRadius: '10px',
-                  backgroundColor: voiceError ? '#FEF2F2' : '#ECFDF5',
-                  border: `1px solid ${voiceError ? '#FECACA' : '#A7F3D0'}`,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '10px',
-                  flexWrap: 'wrap',
-                }}
-              >
-                <div style={{ fontSize: '12px', fontWeight: 600, color: voiceError ? '#B91C1C' : '#065F46' }}>
-                  {voiceError || voiceStatus}
-                </div>
-                {voicePhase !== 'idle' && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <button
-                      type="button"
-                      onClick={toggleBrowserMute}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                        padding: '5px 10px',
-                        borderRadius: '999px',
-                        border: '1px solid #A7F3D0',
-                        backgroundColor: '#FFFFFF',
-                        color: '#065F46',
-                        fontSize: '12px',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {voiceMuted ? <MicOff size={13} /> : <Mic size={13} />}
-                      <span>{voiceMuted ? 'Unmute' : 'Mute'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={endBrowserCall}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                        padding: '5px 10px',
-                        borderRadius: '999px',
-                        border: 'none',
-                        backgroundColor: '#DC2626',
-                        color: '#FFFFFF',
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <PhoneOff size={13} />
-                      <span>End</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
+              ))}
           </div>
 
           {/* ─────────────────────────────────────────────────────────────

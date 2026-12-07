@@ -2887,20 +2887,14 @@ class TwilioMaskedCallTests(TestCase):
         TWILIO_AUTH_TOKEN="test_auth_token",
         TWILIO_PHONE_NUMBER="+16575347125",
     )
-    def test_public_tag_returns_proxy_number_instead_of_real_phone(self):
+    def test_public_tag_returns_contact_phone_for_dial_pad(self):
         url = reverse("public-tag", kwargs={"tag_token": self.patient.tag_token})
         resp = APIClient().get(url)
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         contacts = resp.data["emergency_contacts"]
         self.assertEqual(len(contacts), 1)
         self.assertEqual(set(contacts[0].keys()), {"relation", "phone", "masked_name"})
-        self.assertTrue(contacts[0]["phone"].startswith("+16575347125,,"))
-        self.assertNotIn("7022073579", contacts[0]["phone"])
-
-        from api.models import CallProxySession
-        session = CallProxySession.objects.filter(patient=self.patient).first()
-        self.assertIsNotNone(session)
-        self.assertEqual(session.target_phone, "+917022073579")
+        self.assertEqual(contacts[0]["phone"], "+91 7022073579")
 
     @override_settings(
         TWILIO_ACCOUNT_SID="AC_TEST_SID",
@@ -2974,9 +2968,15 @@ class TwilioMaskedCallTests(TestCase):
     def test_voice_token_and_webrtc_pincode_routing(self):
         import jwt
         from unittest.mock import MagicMock, patch
+        from api.models import CallProxySession
 
-        tag_resp = APIClient().get(reverse("public-tag", kwargs={"tag_token": self.patient.tag_token}))
-        pin = tag_resp.data["emergency_contacts"][0]["phone"].split(",,")[1].rstrip("#")
+        session = CallProxySession.get_or_issue(
+            patient=self.patient,
+            contact_index=0,
+            virtual_number="+16575347125",
+            target_phone="+917022073579",
+        )
+        pin = session.pin_code
 
         tok_resp = APIClient().get(reverse("public-voice-token", kwargs={"tag_token": self.patient.tag_token}))
         self.assertEqual(tok_resp.status_code, status.HTTP_200_OK)
