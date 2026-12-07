@@ -4,16 +4,12 @@ import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../api/client';
 import {
   Lock,
-  Stethoscope,
   AlertCircle,
   ShieldAlert,
   ArrowRight,
-  UserCheck,
   FileText,
-  ShieldCheck,
   ExternalLink,
   Shield,
-  Building2,
 } from 'lucide-react';
 
 import Button from '../components/ui/Button';
@@ -129,11 +125,6 @@ export default function DoctorLogin() {
     }
   };
 
-  const fillQuickCredentials = (u, p) => {
-    setUsername(u);
-    setPassword(p);
-  };
-
   return (
     <main className="auth-page" role="main">
       <div className="auth-page__container" style={{ maxWidth: '680px', width: '100%' }}>
@@ -208,80 +199,6 @@ export default function DoctorLogin() {
               <Link to="/register" className="auth-card__link">
                 Create an account
               </Link>
-            </div>
-
-            {/* Predefined Quick Demo Accounts (2x2 grid) */}
-            <div className="auth-card__quick-dev" style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid var(--color-border)' }}>
-              <span className="auth-card__quick-title" style={{ display: 'block', marginBottom: '10px' }}>
-                Quick Demo Accounts (Click to Autofill):
-              </span>
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-                  gap: '10px',
-                }}
-              >
-                {[
-                  {
-                    label: 'Doctor (Dr. Chen)',
-                    hint: 'Two-step face check',
-                    u: 'doctor_verified',
-                    p: 'Doctor123!',
-                    icon: Stethoscope,
-                    cls: 'text-success',
-                  },
-                  {
-                    label: 'Patient Ramesh',
-                    hint: 'NFC ID, bills & consent',
-                    u: 'patient_ramesh',
-                    p: 'Patient123!',
-                    icon: UserCheck,
-                    cls: 'text-primary',
-                  },
-                  {
-                    label: 'Receptionist Riya',
-                    hint: 'Beds & billing queue',
-                    u: 'receptionist_riya',
-                    p: 'Reception123!',
-                    icon: Building2,
-                    cls: 'text-primary',
-                  },
-                  {
-                    label: 'Insurance Reviewer',
-                    hint: 'NIM AI & claim review',
-                    u: 'insurer_demo',
-                    p: 'InsurerDemo123!',
-                    icon: ShieldCheck,
-                    cls: 'text-warning',
-                  },
-                ].map((acc) => {
-                  const Icon = acc.icon;
-                  return (
-                    <button
-                      key={acc.u}
-                      type="button"
-                      className="ui-btn ui-btn--outline ui-btn--sm"
-                      style={{
-                        justifyContent: 'flex-start',
-                        textAlign: 'left',
-                        padding: '10px 12px',
-                        height: 'auto',
-                        width: '100%',
-                      }}
-                      onClick={() => fillQuickCredentials(acc.u, acc.p)}
-                    >
-                      <Icon size={16} className={acc.cls} aria-hidden="true" />
-                      <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.25 }}>
-                        <span style={{ fontWeight: 600 }}>{acc.label}</span>
-                        <span style={{ fontSize: '11px', color: 'var(--color-text-muted)', fontWeight: 400 }}>
-                          {acc.hint}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
             </div>
           </CardContent>
         </Card>
