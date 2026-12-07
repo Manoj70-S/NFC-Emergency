@@ -912,7 +912,7 @@ export default function PatientDashboard() {
         <div className="dashboard-page__container">
           <Skeleton width="260px" height="32px" style={{ marginBottom: '16px' }} />
           <Skeleton width="100%" height="120px" borderRadius="12px" style={{ marginBottom: '20px' }} />
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: '20px' }}>
             <Skeleton height="320px" borderRadius="12px" />
             <Skeleton height="320px" borderRadius="12px" />
           </div>
@@ -995,7 +995,7 @@ export default function PatientDashboard() {
             </p>
           </div>
 
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <div className="dashboard-page__actions" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <Button
               variant={showNotifs ? 'primary' : 'outline'}
               size="sm"
@@ -1015,7 +1015,7 @@ export default function PatientDashboard() {
             </Button>
             <Link to={`/t/${profile?.tag_token}`} className="ui-btn ui-btn--primary ui-btn--sm" target="_blank" rel="noreferrer">
               <ExternalLink size={14} aria-hidden="true" />
-              <span>Preview My Emergency Card</span>
+              <span>Preview My Emergency Details</span>
             </Link>
           </div>
         </div>
@@ -1651,7 +1651,7 @@ export default function PatientDashboard() {
                     <p style={{ margin: '0 0 8px', fontSize: '12px', color: 'var(--color-text-muted, #64748b)' }}>
                       Locks medical history during routine visits until entered. Emergency doctors can still override via break-glass.
                     </p>
-                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                       <input
                         type="password"
                         maxLength={4}
@@ -1659,7 +1659,7 @@ export default function PatientDashboard() {
                         value={privacySettings.access_pin || ''}
                         onChange={(e) => setPrivacySettings({ ...privacySettings, access_pin: e.target.value.replace(/\D/g, '') })}
                         className="ui-input"
-                        style={{ maxWidth: '280px', letterSpacing: '4px', fontWeight: 700 }}
+                        style={{ width: '100%', maxWidth: '280px', minWidth: 0, letterSpacing: '4px', fontWeight: 700 }}
                       />
                       {profile?.has_pin && (
                         <Button
@@ -1750,6 +1750,8 @@ export default function PatientDashboard() {
                               display: 'flex',
                               justifyContent: 'space-between',
                               alignItems: 'center',
+                              flexWrap: 'wrap',
+                              gap: '8px',
                               padding: '8px 12px',
                               borderRadius: '8px',
                               backgroundColor: '#ffffff',
@@ -1810,7 +1812,7 @@ export default function PatientDashboard() {
               ) : (
                 <div style={{ display: 'grid', gap: '8px' }}>
                   {notifications.map((n) => (
-                    <div key={n.id} style={{ padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', background: n.read ? 'transparent' : 'var(--color-bg-subtle)' }}>
+                    <div key={n.id} style={{ padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', background: n.read ? 'transparent' : 'var(--color-bg-subtle)' }}>
                       <div>
                         <strong style={{ fontSize: '13px' }}>{n.message}</strong>
                         <div style={{ fontSize: '11px', color: 'var(--color-text-muted)' }}>

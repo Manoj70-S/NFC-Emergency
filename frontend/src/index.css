@@ -395,6 +395,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
+  min-width: 0;
   overflow: hidden;
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
@@ -2218,7 +2219,9 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 }
 
 .clinical-snapshots-table-wrapper {
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .clinical-snapshot-date {
@@ -2367,6 +2370,72 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 }
 
 @media (max-width: 640px) {
+  .dashboard-page__header {
+    gap: var(--space-3);
+    margin-bottom: var(--space-4);
+  }
+
+  .dashboard-page__title {
+    font-size: clamp(1.25rem, 5vw, 1.5rem);
+    gap: var(--space-2);
+  }
+
+  .dashboard-page__subtitle {
+    font-size: var(--font-size-sm);
+    line-height: 1.45;
+  }
+
+  .dashboard-page__actions {
+    width: 100%;
+  }
+
+  .dashboard-page__actions > .ui-btn {
+    flex: 1 1 calc(50% - 4px);
+    justify-content: center;
+    min-height: 42px;
+  }
+
+  .dashboard-page__actions > a.ui-btn {
+    flex-basis: 100%;
+  }
+
+  .dashboard-page .ui-btn {
+    white-space: normal;
+    text-align: center;
+  }
+
+  .dashboard-page .ui-card__header,
+  .dashboard-page .ui-card__content,
+  .dashboard-page .ui-card__footer {
+    padding: 14px;
+  }
+
+  .dashboard-page .ui-card__title {
+    font-size: var(--font-size-base);
+    flex-wrap: wrap;
+    line-height: 1.35;
+  }
+
+  .dashboard-page .ui-card__subtitle {
+    font-size: var(--font-size-sm);
+    line-height: 1.45;
+  }
+
+  .nfc-copy-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .nfc-action-buttons .ui-btn {
+    flex: 1 1 100%;
+  }
+
+  .clinical-table th,
+  .clinical-table td {
+    padding: 10px 12px;
+    font-size: var(--font-size-sm);
+  }
+
   .dashboard-tabs--compact {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     border-bottom: none;
@@ -2713,6 +2782,8 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   padding: var(--space-3);
   background: var(--color-bg-subtle);
   border-radius: var(--radius-md);
@@ -2798,7 +2869,9 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 }
 
 .table-responsive {
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .font-bold { font-weight: var(--font-weight-bold); }

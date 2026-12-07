@@ -2204,7 +2204,6 @@ export default function PublicTagPage() {
                       <Input
                         label="Doctor Username"
                         required
-                        placeholder="doctor_verified"
                         value={loginForm.username}
                         onChange={(e) => setLoginForm({ ...loginForm, username: e.target.value })}
                         autoComplete="username"
@@ -2214,7 +2213,6 @@ export default function PublicTagPage() {
                         label="Password"
                         type="password"
                         required
-                        placeholder="••••••••"
                         value={loginForm.password}
                         onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
                         autoComplete="current-password"
@@ -2307,7 +2305,6 @@ export default function PublicTagPage() {
                         type="password"
                         required
                         minLength={8}
-                        placeholder="••••••••"
                         value={signupForm.password}
                         onChange={(e) => setSignupForm({ ...signupForm, password: e.target.value })}
                       />

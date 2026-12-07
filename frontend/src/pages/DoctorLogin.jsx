@@ -167,7 +167,6 @@ export default function DoctorLogin() {
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="e.g. doctor_verified or patient_ramesh"
                 autoComplete="username"
               />
 
@@ -177,7 +176,6 @@ export default function DoctorLogin() {
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
                 autoComplete="current-password"
               />
 

@@ -196,7 +196,6 @@ export default function RegisterPage() {
                 minLength={8}
                 value={formData.password}
                 onChange={handleChange}
-                placeholder="••••••••"
                 autoComplete="new-password"
               />
 

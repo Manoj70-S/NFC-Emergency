@@ -326,7 +326,6 @@ export default function FaceVerify() {
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
                   />
                   <Button type="submit" variant="primary" size="lg" fullWidth loading={loginLoading} icon={ArrowRight}>
                     Verify Account &amp; Activate Camera
