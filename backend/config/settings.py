@@ -67,11 +67,14 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "config.wsgi.application"
 
+import sys
+
 # ── Database ──────────────────────────────────────────────────────────────────
 _default_db_url = f"sqlite:///{BASE_DIR / 'db.sqlite3'}"
+_active_db_url = _default_db_url if "test" in sys.argv else config("DATABASE_URL", default=_default_db_url)
 DATABASES = {
     "default": dj_database_url.config(
-        default=config("DATABASE_URL", default=_default_db_url),
+        default=_active_db_url,
         conn_max_age=600,
         conn_health_checks=True,
     )
@@ -89,7 +92,6 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
-import sys
 if "test" in sys.argv:
     PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 
