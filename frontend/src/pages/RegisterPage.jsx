@@ -15,18 +15,12 @@ export default function RegisterPage() {
   const [formData, setFormData] = useState({
     username: '',
     email: '',
-    phone: '',
-    phone_otp: '',
     password: '',
     first_name: '',
     last_name: '',
     license_no: '',
   });
 
-  const [otpSent, setOtpSent] = useState(false);
-  const [otpBusy, setOtpBusy] = useState(false);
-  const [otpHint, setOtpHint] = useState(null);
-  const [devOtp, setDevOtp] = useState('');
   const [licenceDoc, setLicenceDoc] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -34,35 +28,6 @@ export default function RegisterPage() {
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
-  };
-
-  const handleSendSignupOtp = async () => {
-    setError(null);
-    setOtpHint(null);
-    setDevOtp('');
-    if (!formData.phone.trim()) {
-      setError('Enter your WhatsApp phone number first to receive an OTP.');
-      return;
-    }
-    setOtpBusy(true);
-    try {
-      const res = await apiRequest('/auth/register/send-otp/', {
-        method: 'POST',
-        body: JSON.stringify({ phone: formData.phone }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setError(data.detail || 'Failed to send WhatsApp OTP.');
-        return;
-      }
-      setOtpSent(true);
-      setOtpHint(data.detail);
-      if (data.dev_otp) setDevOtp(data.dev_otp);
-    } catch {
-      setError('Network error sending WhatsApp OTP.');
-    } finally {
-      setOtpBusy(false);
-    }
   };
 
   const handleSubmit = async (e) => {
@@ -78,8 +43,6 @@ export default function RegisterPage() {
         fd.append('role', role);
         fd.append('username', formData.username);
         fd.append('email', formData.email);
-        fd.append('phone', formData.phone);
-        if (formData.phone_otp) fd.append('phone_otp', formData.phone_otp);
         fd.append('password', formData.password);
         fd.append('first_name', formData.first_name);
         fd.append('last_name', formData.last_name);
@@ -91,8 +54,6 @@ export default function RegisterPage() {
           role,
           username: formData.username,
           email: formData.email,
-          phone: formData.phone,
-          ...(formData.phone_otp ? { phone_otp: formData.phone_otp } : {}),
           password: formData.password,
           first_name: formData.first_name,
           last_name: formData.last_name,
@@ -226,48 +187,6 @@ export default function RegisterPage() {
                 placeholder="name@example.com"
                 autoComplete="email"
               />
-
-              <div style={{ padding: '12px', borderRadius: '10px', border: '1px solid var(--color-border)', background: 'var(--color-bg-subtle)' }}>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-                  <div style={{ flex: '1 1 200px', minWidth: 0 }}>
-                    <Input
-                      label="WhatsApp Phone Number (For Password Reset)"
-                      type="tel"
-                      name="phone"
-                      required
-                      value={formData.phone}
-                      onChange={handleChange}
-                      placeholder="e.g. 9876543210 or +919876543210"
-                      autoComplete="tel"
-                    />
-                  </div>
-                  <Button type="button" variant="outline" size="md" loading={otpBusy} onClick={handleSendSignupOtp}>
-                    {otpSent ? 'Resend OTP' : 'Verify via WhatsApp OTP'}
-                  </Button>
-                </div>
-                {otpHint && (
-                  <div style={{ fontSize: '12px', color: '#0369a1', marginTop: '6px' }}>{otpHint}</div>
-                )}
-                {devOtp && (
-                  <div style={{ fontSize: '12px', color: '#9a3412', marginTop: '4px' }}>
-                    Localhost Dev OTP: <strong>{devOtp}</strong>
-                  </div>
-                )}
-                {otpSent && (
-                  <div style={{ marginTop: '8px' }}>
-                    <Input
-                      label="Enter 6-Digit WhatsApp OTP"
-                      name="phone_otp"
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={6}
-                      value={formData.phone_otp}
-                      onChange={(e) => setFormData({ ...formData, phone_otp: e.target.value.replace(/\D/g, '') })}
-                      placeholder="6-digit verification code"
-                    />
-                  </div>
-                )}
-              </div>
 
               <Input
                 label="Password (min 8 chars)"

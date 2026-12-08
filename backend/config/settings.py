@@ -144,7 +144,6 @@ REST_FRAMEWORK = {
         "biometric_verify": "15/minute",
         "biometric_enroll": "10/minute",
         "biometric_liveness": "30/minute",
-        "whatsapp_otp": "15/minute",
     },
     # Never expose internal error details to clients
     "EXCEPTION_HANDLER": "api.exceptions.custom_exception_handler",
@@ -368,10 +367,3 @@ HOSPITAL_FIXED_TARIFF = {
 INSURER_MAX_ITEM_AMOUNT = config("INSURER_MAX_ITEM_AMOUNT", default="25000.00")
 # Assumption: NIM confidence below this cut-off forces at least 'review' suggestion.
 INSURER_AI_CONFIDENCE_CUTOFF = config("INSURER_AI_CONFIDENCE_CUTOFF", default="0.65", cast=float)
-
-# ── Meta WhatsApp Cloud API (OTP Password Recovery for Patient & Doctor) ─────
-META_WHATSAPP_TOKEN = config("META_WHATSAPP_TOKEN", default="")
-META_WHATSAPP_PHONE_NUMBER_ID = config("META_WHATSAPP_PHONE_NUMBER_ID", default="")
-META_WHATSAPP_OTP_TEMPLATE = config("META_WHATSAPP_OTP_TEMPLATE", default="")
-META_WHATSAPP_API_VERSION = config("META_WHATSAPP_API_VERSION", default="v21.0")
-META_WHATSAPP_LANG = config("META_WHATSAPP_LANG", default="en_US")

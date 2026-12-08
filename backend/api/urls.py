@@ -127,14 +127,6 @@ from .face_views import (
     DoctorFaceResetView,
     DoctorFaceDiagnosticView,
 )
-from .whatsapp_otp import (
-    RecoveryPhoneStatusView,
-    RecoveryPhoneSendOtpView,
-    RecoveryPhoneVerifyOtpView,
-    SignupPhoneSendOtpView,
-    PasswordResetRequestView,
-    PasswordResetConfirmView,
-)
 
 urlpatterns = [
     # ── Root API Directory ───────────────────────────────────────────────────
@@ -191,16 +183,10 @@ urlpatterns = [
 
     # ── Auth ──────────────────────────────────────────────────────────────────
     path("auth/register/", RegisterView.as_view(), name="auth-register"),
-    path("auth/register/send-otp/", SignupPhoneSendOtpView.as_view(), name="auth-register-send-otp"),
     path("auth/login/", RoleTokenObtainPairView.as_view(), name="auth-login"),
     path("auth/portal-login/", PortalLoginView.as_view(), name="auth-portal-login"),
     path("auth/refresh/", TokenRefreshView.as_view(), name="auth-refresh"),
     path("auth/logout/", TokenBlacklistView.as_view(), name="auth-logout"),
-    path("auth/recovery-phone/", RecoveryPhoneStatusView.as_view(), name="auth-recovery-phone"),
-    path("auth/recovery-phone/send-otp/", RecoveryPhoneSendOtpView.as_view(), name="auth-recovery-phone-send-otp"),
-    path("auth/recovery-phone/verify-otp/", RecoveryPhoneVerifyOtpView.as_view(), name="auth-recovery-phone-verify-otp"),
-    path("auth/password-reset/request/", PasswordResetRequestView.as_view(), name="auth-password-reset-request"),
-    path("auth/password-reset/confirm/", PasswordResetConfirmView.as_view(), name="auth-password-reset-confirm"),
 
     # ── Doctor ────────────────────────────────────────────────────────────────
     path(

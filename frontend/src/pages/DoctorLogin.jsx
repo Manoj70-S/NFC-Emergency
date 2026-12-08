@@ -207,12 +207,6 @@ export default function DoctorLogin() {
               </Button>
             </form>
 
-            <div style={{ marginTop: '12px', textAlign: 'right' }}>
-              <Link to="/forgot-password" className="auth-card__link" style={{ fontSize: '13px' }}>
-                Forgot password? Reset via WhatsApp OTP
-              </Link>
-            </div>
-
             <div className="auth-card__footer">
               <span>New patient or medical practitioner? </span>
               <Link to="/register" className="auth-card__link">

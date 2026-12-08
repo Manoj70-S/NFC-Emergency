@@ -1298,8 +1298,6 @@ class RegisterView(generics.CreateAPIView):
         }
         if role == "patient" and hasattr(user, "patient_profile"):
             resp["nfc_id"] = user.patient_profile.nfc_id
-        rec = getattr(user, "recovery_phone", None)
-        resp["phone_verified"] = bool(rec and rec.is_verified)
         return Response(resp, status=status.HTTP_201_CREATED)
 
 
