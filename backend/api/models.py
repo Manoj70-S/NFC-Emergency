@@ -10,6 +10,8 @@ Design notes:
   ordered by created_at descending.
 """
 
+import hashlib
+import hmac
 import secrets
 from decimal import Decimal
 from cryptography.fernet import Fernet
@@ -2011,3 +2013,151 @@ class CallProxySession(models.Model):
 
     def __str__(self) -> str:
         return f"CallProxySession<patient={self.patient_id} pin={self.pin_code}>"
+
+
+class UserRecoveryPhone(models.Model):
+    """Verified WhatsApp phone number for Patient and Doctor password recovery."""
+
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="recovery_phone")
+    phone = models.CharField(max_length=24, db_index=True)
+    is_verified = models.BooleanField(default=False)
+    verified_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["phone"],
+                condition=models.Q(is_verified=True),
+                name="uniq_verified_recovery_phone",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"RecoveryPhone<{self.user.username}: {self.phone} verified={self.is_verified}>"
+
+
+class WhatsAppOTPChallenge(models.Model):
+    """Short-lived HMAC-hashed 6-digit OTP challenge for WhatsApp verification & reset."""
+
+    PURPOSE_VERIFY_PHONE = "verify_phone"
+    PURPOSE_RESET_PASSWORD = "reset_password"
+    PURPOSE_CHOICES = [
+        (PURPOSE_VERIFY_PHONE, "Verify Phone"),
+        (PURPOSE_RESET_PASSWORD, "Reset Password"),
+    ]
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="whatsapp_otp_challenges",
+    )
+    phone = models.CharField(max_length=24, db_index=True)
+    purpose = models.CharField(max_length=24, choices=PURPOSE_CHOICES)
+    otp_hash = models.CharField(max_length=128)
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    @staticmethod
+    def _compute_hash(phone: str, purpose: str, raw_otp: str) -> str:
+        from django.conf import settings
+        msg = f"{phone}|{purpose}|{raw_otp}".encode("utf-8")
+        return hmac.new(settings.SECRET_KEY.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
+    @classmethod
+    def issue(
+        cls,
+        *,
+        phone: str,
+        purpose: str,
+        user: User | None = None,
+        ttl_minutes: int = 5,
+        cooldown_seconds: int = 60,
+        max_per_window: int = 5,
+    ) -> tuple["WhatsAppOTPChallenge | None", str | None, int | None]:
+        """Issue hashed OTP respecting cooldown & window caps; returns (obj, raw_otp, retry_after)."""
+        from datetime import timedelta
+
+        now = timezone.now()
+        latest = cls.objects.filter(phone=phone, purpose=purpose).order_by("-created_at").first()
+        if latest and latest.used_at is None:
+            elapsed = (now - latest.created_at).total_seconds()
+            if elapsed < cooldown_seconds:
+                return None, None, max(1, int(cooldown_seconds - elapsed))
+
+        recent_count = cls.objects.filter(
+            phone=phone,
+            purpose=purpose,
+            created_at__gte=now - timedelta(minutes=15),
+        ).count()
+        if recent_count >= max_per_window:
+            return None, None, 120
+
+        # Invalidate previous unused challenges for this phone+purpose before issuing new code
+        cls.objects.filter(phone=phone, purpose=purpose, used_at__isnull=True).update(used_at=now)
+
+        raw_otp = f"{secrets.randbelow(900000) + 100000}"
+        obj = cls.objects.create(
+            user=user,
+            phone=phone,
+            purpose=purpose,
+            otp_hash=cls._compute_hash(phone, purpose, raw_otp),
+            expires_at=now + timedelta(minutes=ttl_minutes),
+        )
+        return obj, raw_otp, None
+
+    @classmethod
+    def verify_and_consume(
+        cls,
+        *,
+        phone: str,
+        purpose: str,
+        raw_otp: str,
+        user: User | None = None,
+        max_attempts: int = 5,
+    ) -> tuple[bool, str]:
+        """Atomically verify OTP in constant time, tracking attempts and marking single-use."""
+        now = timezone.now()
+        clean_otp = "".join(ch for ch in str(raw_otp or "").strip() if ch.isdigit())
+        if len(clean_otp) != 6:
+            return False, "Please enter a valid 6-digit OTP."
+
+        with transaction.atomic():
+            qs = cls.objects.select_for_update().filter(
+                phone=phone,
+                purpose=purpose,
+                used_at__isnull=True,
+                expires_at__gt=now,
+            )
+            if user is not None:
+                qs = qs.filter(user=user)
+            challenge = qs.order_by("-created_at").first()
+            if not challenge:
+                return False, "OTP is invalid or has expired. Please request a new code."
+
+            if challenge.attempts >= max_attempts:
+                challenge.used_at = now
+                challenge.save(update_fields=["used_at"])
+                return False, "Too many incorrect OTP attempts. Please request a new code."
+
+            expected = challenge.otp_hash
+            candidate = cls._compute_hash(phone, purpose, clean_otp)
+            if not hmac.compare_digest(expected, candidate):
+                challenge.attempts += 1
+                update_fields = ["attempts"]
+                if challenge.attempts >= max_attempts:
+                    challenge.used_at = now
+                    update_fields.append("used_at")
+                challenge.save(update_fields=update_fields)
+                return False, "Incorrect OTP. Please double-check your WhatsApp message."
+
+            challenge.used_at = now
+            challenge.save(update_fields=["used_at"])
+            return True, ""
+
+    def __str__(self) -> str:
+        return f"WhatsAppOTP<{self.purpose} {self.phone}>"

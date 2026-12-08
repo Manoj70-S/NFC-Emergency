@@ -72,11 +72,12 @@ import sys
 # ── Database ──────────────────────────────────────────────────────────────────
 _default_db_url = f"sqlite:///{BASE_DIR / 'db.sqlite3'}"
 _active_db_url = _default_db_url if "test" in sys.argv else config("DATABASE_URL", default=_default_db_url)
+_is_local_runserver = "runserver" in sys.argv
 DATABASES = {
     "default": dj_database_url.config(
         default=_active_db_url,
-        conn_max_age=600,
-        conn_health_checks=True,
+        conn_max_age=0 if _is_local_runserver else 600,
+        conn_health_checks=not _is_local_runserver,
     )
 }
 # shortcut: using ephemeral SQLite when DATABASE_URL is unset; upgrade to PostgreSQL for persistence
@@ -143,6 +144,7 @@ REST_FRAMEWORK = {
         "biometric_verify": "15/minute",
         "biometric_enroll": "10/minute",
         "biometric_liveness": "30/minute",
+        "whatsapp_otp": "15/minute",
     },
     # Never expose internal error details to clients
     "EXCEPTION_HANDLER": "api.exceptions.custom_exception_handler",
@@ -366,3 +368,10 @@ HOSPITAL_FIXED_TARIFF = {
 INSURER_MAX_ITEM_AMOUNT = config("INSURER_MAX_ITEM_AMOUNT", default="25000.00")
 # Assumption: NIM confidence below this cut-off forces at least 'review' suggestion.
 INSURER_AI_CONFIDENCE_CUTOFF = config("INSURER_AI_CONFIDENCE_CUTOFF", default="0.65", cast=float)
+
+# ── Meta WhatsApp Cloud API (OTP Password Recovery for Patient & Doctor) ─────
+META_WHATSAPP_TOKEN = config("META_WHATSAPP_TOKEN", default="")
+META_WHATSAPP_PHONE_NUMBER_ID = config("META_WHATSAPP_PHONE_NUMBER_ID", default="")
+META_WHATSAPP_OTP_TEMPLATE = config("META_WHATSAPP_OTP_TEMPLATE", default="")
+META_WHATSAPP_API_VERSION = config("META_WHATSAPP_API_VERSION", default="v21.0")
+META_WHATSAPP_LANG = config("META_WHATSAPP_LANG", default="en_US")

@@ -45,6 +45,7 @@ import StatusChip from '../components/ui/StatusChip';
 import Alert from '../components/ui/Alert';
 import Input from '../components/ui/Input';
 import ProtectedImage from '../components/ui/ProtectedImage';
+import RecoveryPhoneBanner from '../components/RecoveryPhoneBanner';
 import { Skeleton } from '../components/ui/Skeleton';
 
 function maskPhoneNumber(phone) {
@@ -243,18 +244,6 @@ export default function PatientDashboard() {
 
   const fetchAllData = async () => {
     setLoading(true);
-    // Load secondary audit history tabs in parallel without blocking initial portal paint
-    Promise.allSettled([apiRequest('/patient/scan-alerts/'), apiRequest('/patient/access-log/')])
-      .then(async ([alertRes, logRes]) => {
-        if (alertRes.status === 'fulfilled' && alertRes.value.ok) {
-          setScanAlerts(await alertRes.value.json());
-        }
-        if (logRes.status === 'fulfilled' && logRes.value.ok) {
-          setAccessLogs(await logRes.value.json());
-        }
-      })
-      .catch(() => {});
-
     try {
       const results = await Promise.allSettled([
         apiRequest('/me/'),
@@ -300,10 +289,27 @@ export default function PatientDashboard() {
           weight_kg: dashData.basic_health?.weight_kg?.value ?? '',
         });
       }
+      if (meBillsRes?.status === 'fulfilled' && meBillsRes.value.ok) {
+        setMeBills(await meBillsRes.value.json());
+      }
+      if (notifRes?.status === 'fulfilled' && notifRes.value.ok) {
+        setNotifications(await notifRes.value.json());
+      }
     } catch {
       setError('Failed to load profile data.');
     } finally {
       setLoading(false);
+      // Load secondary audit history tabs after core paint to avoid connection bursts
+      Promise.allSettled([apiRequest('/patient/scan-alerts/'), apiRequest('/patient/access-log/')])
+        .then(async ([alertRes, logRes]) => {
+          if (alertRes.status === 'fulfilled' && alertRes.value.ok) {
+            setScanAlerts(await alertRes.value.json());
+          }
+          if (logRes.status === 'fulfilled' && logRes.value.ok) {
+            setAccessLogs(await logRes.value.json());
+          }
+        })
+        .catch(() => {});
     }
   };
 
@@ -1059,6 +1065,8 @@ export default function PatientDashboard() {
             {error}
           </Alert>
         )}
+
+        <RecoveryPhoneBanner />
 
         {/* AI Health Assistant Panel */}
         {showAiSummary && aiSummary && (

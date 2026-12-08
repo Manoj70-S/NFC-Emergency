@@ -30,6 +30,7 @@ import Badge from '../components/ui/Badge';
 import Alert from '../components/ui/Alert';
 import Input from '../components/ui/Input';
 import ProtectedImage from '../components/ui/ProtectedImage';
+import RecoveryPhoneBanner from '../components/RecoveryPhoneBanner';
 
 export default function DoctorDashboard() {
   const { token: urlToken } = useParams();
@@ -444,6 +445,8 @@ export default function DoctorDashboard() {
             </Button>
           </div>
         </div>
+
+        <RecoveryPhoneBanner />
 
         {showBioPanel && (
           <Card style={{ marginBottom: '16px' }}>

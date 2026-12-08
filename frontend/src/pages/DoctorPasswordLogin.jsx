@@ -126,6 +126,12 @@ export default function DoctorPasswordLogin() {
               </Button>
             </form>
 
+            <div style={{ marginTop: '12px', textAlign: 'right' }}>
+              <Link to="/forgot-password" style={{ fontSize: '13px', color: 'var(--color-primary)', fontWeight: 600 }}>
+                Forgot password? Reset via WhatsApp OTP
+              </Link>
+            </div>
+
             {/* Quick demo fill */}
             <div className="dev-credentials-box" style={{ marginTop: '16px' }}>
               <span className="dev-credentials-box__label">Demo credentials:</span>

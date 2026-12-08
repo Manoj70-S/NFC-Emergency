@@ -14,12 +14,17 @@ Field exposure is enforced here (defence-in-depth on top of permissions):
 
 from decimal import Decimal
 from django.contrib.auth.models import User
+from django.db import transaction
+from django.utils import timezone
 from rest_framework import serializers
+from .whatsapp_otp import normalize_e164
 from .models import (
     Patient,
     EmergencyContact,
     Doctor,
     DoctorDevice,
+    UserRecoveryPhone,
+    WhatsAppOTPChallenge,
     MedicalRecord,
     AccessLog,
     InsuranceCompany,
@@ -779,6 +784,8 @@ class UserRegistrationSerializer(serializers.Serializer):
     first_name = serializers.CharField(max_length=150)
     last_name = serializers.CharField(max_length=150)
     role = serializers.ChoiceField(choices=ROLE_CHOICES)
+    phone = serializers.CharField(max_length=24, required=False, allow_blank=True, default="")
+    phone_otp = serializers.CharField(max_length=10, required=False, allow_blank=True, write_only=True, default="")
 
     # Doctor-specific
     license_no = serializers.CharField(max_length=100, required=False, allow_blank=True)
@@ -794,10 +801,25 @@ class UserRegistrationSerializer(serializers.Serializer):
             raise serializers.ValidationError("A user with this email already exists.")
         return value
 
+    def validate_phone(self, value):
+        raw = (value or "").strip()
+        if not raw:
+            return ""
+        norm = normalize_e164(raw)
+        if not norm:
+            raise serializers.ValidationError("Please enter a valid WhatsApp phone number (10 digits or +country code).")
+        if UserRecoveryPhone.objects.filter(phone=norm, is_verified=True).exists():
+            raise serializers.ValidationError("This WhatsApp number is already registered and verified with another account.")
+        return norm
+
     def validate(self, data):
         if data.get("role") == "doctor" and not data.get("license_no"):
             raise serializers.ValidationError(
                 {"license_no": "License number is required for doctor registration."}
+            )
+        if (data.get("phone_otp") or "").strip() and not (data.get("phone") or "").strip():
+            raise serializers.ValidationError(
+                {"phone": "WhatsApp phone number is required when verifying an OTP."}
             )
         return data
 
@@ -805,26 +827,49 @@ class UserRegistrationSerializer(serializers.Serializer):
         role = validated_data.pop("role")
         license_no = validated_data.pop("license_no", "")
         licence_document = validated_data.pop("licence_document", None)
+        phone = (validated_data.pop("phone", "") or "").strip()
+        phone_otp = (validated_data.pop("phone_otp", "") or "").strip()
         password = validated_data.pop("password")
 
-        user = User(
-            username=validated_data["username"],
-            email=validated_data["email"],
-            first_name=validated_data.get("first_name", ""),
-            last_name=validated_data.get("last_name", ""),
-        )
-        user.set_password(password)
-        user.save()
+        with transaction.atomic():
+            verified = False
+            if phone and phone_otp:
+                ok, err_msg = WhatsAppOTPChallenge.verify_and_consume(
+                    phone=phone,
+                    purpose=WhatsAppOTPChallenge.PURPOSE_VERIFY_PHONE,
+                    raw_otp=phone_otp,
+                    user=None,
+                )
+                if not ok:
+                    raise serializers.ValidationError({"phone_otp": err_msg})
+                verified = True
 
-        if role == "patient":
-            Patient.objects.create(user=user)
-        elif role == "doctor":
-            # is_verified and licence_verified default to False — admin must approve.
-            Doctor.objects.create(
-                user=user,
-                license_no=license_no,
-                licence_document=licence_document,
+            user = User(
+                username=validated_data["username"],
+                email=validated_data["email"],
+                first_name=validated_data.get("first_name", ""),
+                last_name=validated_data.get("last_name", ""),
             )
+            user.set_password(password)
+            user.save()
+
+            if role == "patient":
+                Patient.objects.create(user=user, phone=phone)
+            elif role == "doctor":
+                # is_verified and licence_verified default to False — admin must approve.
+                Doctor.objects.create(
+                    user=user,
+                    license_no=license_no,
+                    licence_document=licence_document,
+                )
+
+            if phone:
+                UserRecoveryPhone.objects.create(
+                    user=user,
+                    phone=phone,
+                    is_verified=verified,
+                    verified_at=timezone.now() if verified else None,
+                )
 
         return user
 
