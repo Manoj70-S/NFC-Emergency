@@ -27,7 +27,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from .models import EmailOTPChallenge, UserVerifiedEmail
-from .token import _cached_related
+from .token import _cached_related, is_demo_exempt_email
 
 logger = logging.getLogger("api")
 
@@ -42,15 +42,6 @@ def normalize_and_validate_email(raw: str) -> str | None:
     except DjangoValidationError:
         return None
     return email
-
-
-def is_demo_exempt_email(email: str) -> bool:
-    """Seeded demo accounts (.local / @example.com) cannot receive live emails and stay exempt."""
-    e = (email or "").strip().lower()
-    if not e or "@" not in e:
-        return False
-    domain = e.rsplit("@", 1)[1]
-    return domain.endswith(".local") or domain in {"example.com", "example.org", "example.net"}
 
 
 def mask_email(email: str) -> str:

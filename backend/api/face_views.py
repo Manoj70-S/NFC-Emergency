@@ -37,7 +37,12 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .token import ROLE_PROFILE_RELATIONS, _cached_related, build_role_token_payload
+from .token import (
+    ROLE_PROFILE_RELATIONS,
+    _cached_related,
+    attach_email_verification_flags,
+    build_role_token_payload,
+)
 
 from .biometric_service import (
     get_active_model_name,
@@ -329,7 +334,7 @@ def _issue_full_jwt(user: User, doctor: Doctor) -> dict:
     refresh["face_verified"] = True
     access = refresh.access_token
     access["face_verified"] = True
-    return {
+    payload = {
         "access": str(access),
         "refresh": str(refresh),
         "role": "doctor",
@@ -343,6 +348,7 @@ def _issue_full_jwt(user: User, doctor: Doctor) -> dict:
         "face_enrolled": doctor.face_enrolled,
         "face_verified": True,
     }
+    return attach_email_verification_flags(user, "doctor", payload, fallback_query=True)
 
 
 def _check_progressive_lockout(profile: DoctorBiometricProfile, doctor: Doctor) -> Response | None:

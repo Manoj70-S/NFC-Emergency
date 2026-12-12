@@ -6,6 +6,7 @@ export default function ProtectedRoute({
   children,
   requireRole,
   requireVerified = false,
+  allowUnverifiedEmail = false,
 }) {
   const { user, isAuthenticated, loading } = useAuth();
   const location = useLocation();
@@ -66,6 +67,14 @@ export default function ProtectedRoute({
 
   if (requireRole === 'doctor' && requireVerified && !user.face_verified) {
     return <Navigate to={`/doctor-face-verify?redirect=${encodeURIComponent(location.pathname)}`} replace />;
+  }
+
+  if (
+    !allowUnverifiedEmail &&
+    (user.role === 'patient' || user.role === 'doctor') &&
+    user.email_verification_required
+  ) {
+    return <Navigate to={`/verify-email?redirect=${encodeURIComponent(location.pathname)}`} replace />;
   }
 
   return children;

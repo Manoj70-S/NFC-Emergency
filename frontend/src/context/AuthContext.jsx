@@ -21,6 +21,31 @@ export function AuthProvider({ children }) {
     setUser(currentUser);
     setLoading(false);
 
+    // Sync email verification requirement for existing stored sessions
+    if (
+      currentUser &&
+      (currentUser.role === 'patient' || currentUser.role === 'doctor') &&
+      currentUser.email_verification_required === undefined &&
+      getAuthToken()
+    ) {
+      apiRequest('/auth/email-verification/')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((st) => {
+          if (!st || !st.supported) return;
+          setUser((prev) => {
+            if (!prev) return null;
+            const next = {
+              ...prev,
+              email_verified: Boolean(st.is_verified),
+              email_verification_required: Boolean(!st.is_verified && !st.exempt),
+            };
+            localStorage.setItem('user_data', JSON.stringify(next));
+            return next;
+          });
+        })
+        .catch(() => {});
+    }
+
     const handleSessionExpired = () => setUser(null);
     window.addEventListener('auth-session-expired', handleSessionExpired);
     return () => window.removeEventListener('auth-session-expired', handleSessionExpired);
@@ -52,6 +77,8 @@ export function AuthProvider({ children }) {
       role: data.role,
       is_verified: data.is_verified ?? false,
       face_verified: Boolean(data.face_verified),
+      email_verified: Boolean(data.email_verified),
+      email_verification_required: Boolean(data.email_verification_required),
     };
     setUser(updatedUser);
     return updatedUser;
@@ -67,9 +94,20 @@ export function AuthProvider({ children }) {
       role: data.role,
       is_verified: data.is_verified ?? false,
       face_verified: Boolean(data.face_verified),
+      email_verified: Boolean(data.email_verified),
+      email_verification_required: Boolean(data.email_verification_required),
     };
     setUser(updatedUser);
     return updatedUser;
+  };
+
+  const markEmailVerified = () => {
+    setUser((prev) => {
+      if (!prev) return null;
+      const next = { ...prev, email_verified: true, email_verification_required: false };
+      localStorage.setItem('user_data', JSON.stringify(next));
+      return next;
+    });
   };
 
   const logout = async () => {
@@ -122,6 +160,7 @@ export function AuthProvider({ children }) {
         isAdmin: user?.role === 'admin',
         login,
         loginWithSession,
+        markEmailVerified,
         logout,
         refreshDoctorStatus,
         loading,

@@ -11,6 +11,7 @@ import DoctorLogin from './pages/DoctorLogin';
 
 const RegisterPage = lazy(() => import('./pages/RegisterPage'));
 const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage'));
+const VerifyEmailPage = lazy(() => import('./pages/VerifyEmailPage'));
 const DoctorRecordView = lazy(() => import('./pages/DoctorRecordView'));
 const PatientDashboard = lazy(() => import('./pages/PatientDashboard'));
 const AccessLogPage = lazy(() => import('./pages/AccessLogPage'));
@@ -43,6 +44,14 @@ export default function App() {
               <Route path="/doctor-face-enroll" element={<FaceEnroll />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route
+                path="/verify-email"
+                element={
+                  <ProtectedRoute allowUnverifiedEmail={true}>
+                    <VerifyEmailPage />
+                  </ProtectedRoute>
+                }
+              />
 
               {/* Public NFC Tag Endpoint (mobile-first, open to all) */}
               <Route path="/t/:token" element={<PublicTagPage />} />

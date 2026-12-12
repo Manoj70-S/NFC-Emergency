@@ -71,6 +71,15 @@ export default function DoctorLogin() {
         (loggedUser.role === 'doctor' && (redirectPath.startsWith('/doctor') || redirectPath.startsWith('/records'))) ||
         redirectPath.startsWith('/t/'));
 
+    if (loggedUser.email_verification_required) {
+      navigate(
+        redirectPath
+          ? `/verify-email?redirect=${encodeURIComponent(redirectPath)}`
+          : '/verify-email'
+      );
+      return;
+    }
+
     navigate(roleAllowedRedirect ? redirectPath : roleHome);
   };
 

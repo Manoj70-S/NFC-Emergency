@@ -54,6 +54,8 @@ export const setAuthSession = (data) => {
     role: data.role,
     is_verified: data.is_verified ?? false,
     face_verified: Boolean(data.face_verified),
+    email_verified: Boolean(data.email_verified),
+    email_verification_required: Boolean(data.email_verification_required),
     device_id: data.device_id || getDeviceId(),
   };
   localStorage.setItem('user_data', JSON.stringify(userData));

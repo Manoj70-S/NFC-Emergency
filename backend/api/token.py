@@ -19,7 +19,33 @@ ROLE_PROFILE_RELATIONS = (
     "claims_officer_profile__company",
     "insurer_reviewer_profile",
     "patient_profile",
+    "verified_email",
 )
+
+
+def is_demo_exempt_email(email: str) -> bool:
+    """Seeded demo accounts (.local / @example.com) cannot receive live emails and stay exempt."""
+    e = (email or "").strip().lower()
+    if not e or "@" not in e:
+        return False
+    domain = e.rsplit("@", 1)[1]
+    return domain.endswith(".local") or domain in {"example.com", "example.org", "example.net"}
+
+
+def attach_email_verification_flags(user: User, role: str, payload: dict, *, fallback_query: bool = False) -> dict:
+    """Include email verification gate state in login / JWT session payloads."""
+    rec = _cached_related(user, "verified_email")
+    if rec is None and fallback_query:
+        from .models import UserVerifiedEmail
+        rec = UserVerifiedEmail.objects.filter(user=user).first()
+    email_verified = bool(rec and rec.is_verified)
+    payload["email_verified"] = email_verified
+    payload["email_verification_required"] = (
+        role in ("patient", "doctor")
+        and not email_verified
+        and not is_demo_exempt_email(user.email)
+    )
+    return payload
 
 
 def _cached_related(obj, attr: str):
@@ -113,7 +139,7 @@ def build_role_token_payload(user: User, data: dict | None = None, request=None)
                 payload["device_id"] = device_id
                 payload["device_registered"] = True
 
-    return payload
+    return attach_email_verification_flags(user, role, payload)
 
 
 class RoleTokenObtainPairSerializer(TokenObtainPairSerializer):

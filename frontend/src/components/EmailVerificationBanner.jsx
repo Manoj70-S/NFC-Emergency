@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { apiRequest } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import { Mail, CheckCircle2 } from 'lucide-react';
 import Button from './ui/Button';
 import Input from './ui/Input';
 
-export default function EmailVerificationBanner() {
+export default function EmailVerificationBanner({ gateMode = false, onVerified = null }) {
+  const { markEmailVerified } = useAuth();
   const [status, setStatus] = useState(null);
   const [editing, setEditing] = useState(false);
   const [emailInput, setEmailInput] = useState('');
@@ -23,12 +25,16 @@ export default function EmailVerificationBanner() {
         if (!active || !data) return;
         setStatus(data);
         setEmailInput(data.verified_email || data.current_email || '');
+        if (gateMode && (data.is_verified || data.exempt || !data.supported)) {
+          markEmailVerified();
+          if (onVerified) onVerified(data.verified_email || data.current_email || '');
+        }
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, []);
+  }, [gateMode]);
 
   if (!status || !status.supported || status.exempt) return null;
 
@@ -88,6 +94,8 @@ export default function EmailVerificationBanner() {
       setOtpInput('');
       setDevOtp('');
       setMsg(data.detail || 'Email ID authenticated for password reset.');
+      markEmailVerified();
+      if (onVerified) onVerified(data.email);
     } catch {
       setErr('Network error while verifying email OTP.');
     } finally {

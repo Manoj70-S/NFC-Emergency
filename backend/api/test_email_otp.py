@@ -82,11 +82,33 @@ class EmailOTPRecoveryTests(TestCase):
         captured = []
         mock_post.side_effect = _mock_webhook_ok(captured)
 
+        # Simulate cleared old email on existing non-demo patient before portal login
+        self.patient_user.email = ""
+        self.patient_user.save(update_fields=["email"])
+
+        login_before = self.client.post(
+            reverse("auth-portal-login"),
+            {"username": "pat_email_u", "password": "OldPassword1!"},
+            format="json",
+        )
+        self.assertEqual(login_before.status_code, status.HTTP_200_OK)
+        self.assertFalse(login_before.data["email_verified"])
+        self.assertTrue(login_before.data["email_verification_required"])
+
+        demo_login = self.client.post(
+            reverse("auth-portal-login"),
+            {"username": "demo_pat_u", "password": "Patient123!"},
+            format="json",
+        )
+        self.assertEqual(demo_login.status_code, status.HTTP_200_OK)
+        self.assertFalse(demo_login.data["email_verification_required"])
+
         # 1. Existing unverified patient checks status after login
         self.client.force_authenticate(user=self.patient_user)
         st_res = self.client.get(reverse("auth-email-verification"))
         self.assertEqual(st_res.status_code, status.HTTP_200_OK)
         self.assertTrue(st_res.data["supported"])
+        self.assertEqual(st_res.data["current_email"], "")
         self.assertFalse(st_res.data["is_verified"])
         self.assertFalse(st_res.data["exempt"])
 
@@ -107,7 +129,7 @@ class EmailOTPRecoveryTests(TestCase):
 
         # User email has NOT changed before OTP is verified
         self.patient_user.refresh_from_db()
-        self.assertEqual(self.patient_user.email, "old.typo@gmail.com")
+        self.assertEqual(self.patient_user.email, "")
 
         # 3. Verify OTP authenticates & updates user.email + UserVerifiedEmail
         ver_res = self.client.post(
@@ -120,6 +142,16 @@ class EmailOTPRecoveryTests(TestCase):
         self.patient_user.refresh_from_db()
         self.assertEqual(self.patient_user.email, "srujan.real@gmail.com")
         self.assertTrue(UserVerifiedEmail.objects.get(user=self.patient_user).is_verified)
+
+        # Subsequent login has gate cleared
+        login_after = self.client.post(
+            reverse("auth-portal-login"),
+            {"username": "pat_email_u", "password": "OldPassword1!"},
+            format="json",
+        )
+        self.assertEqual(login_after.status_code, status.HTTP_200_OK)
+        self.assertTrue(login_after.data["email_verified"])
+        self.assertFalse(login_after.data["email_verification_required"])
 
         # 4. Log out & reset forgotten password via Email OTP
         self.client.force_authenticate(user=None)
