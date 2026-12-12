@@ -127,6 +127,14 @@ from .face_views import (
     DoctorFaceResetView,
     DoctorFaceDiagnosticView,
 )
+from .email_otp import (
+    SignupEmailSendOtpView,
+    EmailVerificationStatusView,
+    EmailVerificationSendOtpView,
+    EmailVerificationConfirmOtpView,
+    PasswordResetRequestView,
+    PasswordResetConfirmView,
+)
 
 urlpatterns = [
     # ── Root API Directory ───────────────────────────────────────────────────
@@ -183,10 +191,16 @@ urlpatterns = [
 
     # ── Auth ──────────────────────────────────────────────────────────────────
     path("auth/register/", RegisterView.as_view(), name="auth-register"),
+    path("auth/register/send-email-otp/", SignupEmailSendOtpView.as_view(), name="auth-register-send-email-otp"),
     path("auth/login/", RoleTokenObtainPairView.as_view(), name="auth-login"),
     path("auth/portal-login/", PortalLoginView.as_view(), name="auth-portal-login"),
     path("auth/refresh/", TokenRefreshView.as_view(), name="auth-refresh"),
     path("auth/logout/", TokenBlacklistView.as_view(), name="auth-logout"),
+    path("auth/email-verification/", EmailVerificationStatusView.as_view(), name="auth-email-verification"),
+    path("auth/email-verification/send-otp/", EmailVerificationSendOtpView.as_view(), name="auth-email-verification-send-otp"),
+    path("auth/email-verification/verify-otp/", EmailVerificationConfirmOtpView.as_view(), name="auth-email-verification-verify-otp"),
+    path("auth/password-reset/request/", PasswordResetRequestView.as_view(), name="auth-password-reset-request"),
+    path("auth/password-reset/confirm/", PasswordResetConfirmView.as_view(), name="auth-password-reset-confirm"),
 
     # ── Doctor ────────────────────────────────────────────────────────────────
     path(

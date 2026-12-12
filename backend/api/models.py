@@ -2015,6 +2015,103 @@ class CallProxySession(models.Model):
         return f"CallProxySession<patient={self.patient_id} pin={self.pin_code}>"
 
 
+def _compute_otp_hash(target_value: str, purpose: str, raw_otp: str) -> str:
+    """Compute HMAC-SHA256 digest for single-use OTP validation."""
+    from django.conf import settings
+    msg = f"{target_value}|{purpose}|{raw_otp}".encode("utf-8")
+    return hmac.new(settings.SECRET_KEY.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
+
+def _issue_otp_challenge(
+    model_cls,
+    *,
+    target_field: str,
+    target_value: str,
+    purpose: str,
+    user: User | None = None,
+    ttl_minutes: int = 5,
+    cooldown_seconds: int = 60,
+    max_per_window: int = 5,
+):
+    """Issue a hashed 6-digit OTP challenge respecting cooldown and 15-min window caps."""
+    from datetime import timedelta
+
+    now = timezone.now()
+    lookup = {target_field: target_value, "purpose": purpose}
+    latest = model_cls.objects.filter(**lookup).order_by("-created_at").first()
+    if latest and latest.used_at is None:
+        elapsed = (now - latest.created_at).total_seconds()
+        if elapsed < cooldown_seconds:
+            return None, None, max(1, int(cooldown_seconds - elapsed))
+
+    recent_count = model_cls.objects.filter(
+        **lookup,
+        created_at__gte=now - timedelta(minutes=15),
+    ).count()
+    if recent_count >= max_per_window:
+        return None, None, 120
+
+    model_cls.objects.filter(**lookup, used_at__isnull=True).update(used_at=now)
+    raw_otp = f"{secrets.randbelow(900000) + 100000}"
+    obj = model_cls.objects.create(
+        user=user,
+        **lookup,
+        otp_hash=_compute_otp_hash(target_value, purpose, raw_otp),
+        expires_at=now + timedelta(minutes=ttl_minutes),
+    )
+    return obj, raw_otp, None
+
+
+def _verify_otp_challenge(
+    model_cls,
+    *,
+    target_field: str,
+    target_value: str,
+    purpose: str,
+    raw_otp: str,
+    user: User | None = None,
+    max_attempts: int = 5,
+    wrong_msg: str = "Incorrect OTP. Please double-check the code sent to you.",
+) -> tuple[bool, str]:
+    """Atomically verify an OTP challenge in constant time, consuming on success or cap."""
+    now = timezone.now()
+    clean_otp = "".join(ch for ch in str(raw_otp or "").strip() if ch.isdigit())
+    if len(clean_otp) != 6:
+        return False, "Please enter a valid 6-digit OTP."
+
+    with transaction.atomic():
+        qs = model_cls.objects.select_for_update().filter(
+            **{target_field: target_value, "purpose": purpose},
+            used_at__isnull=True,
+            expires_at__gt=now,
+        )
+        if user is not None:
+            qs = qs.filter(user=user)
+        challenge = qs.order_by("-created_at").first()
+        if not challenge:
+            return False, "OTP is invalid or has expired. Please request a new code."
+
+        if challenge.attempts >= max_attempts:
+            challenge.used_at = now
+            challenge.save(update_fields=["used_at"])
+            return False, "Too many incorrect OTP attempts. Please request a new code."
+
+        expected = challenge.otp_hash
+        candidate = _compute_otp_hash(target_value, purpose, clean_otp)
+        if not hmac.compare_digest(expected, candidate):
+            challenge.attempts += 1
+            update_fields = ["attempts"]
+            if challenge.attempts >= max_attempts:
+                challenge.used_at = now
+                update_fields.append("used_at")
+            challenge.save(update_fields=update_fields)
+            return False, wrong_msg
+
+        challenge.used_at = now
+        challenge.save(update_fields=["used_at"])
+        return True, ""
+
+
 class UserRecoveryPhone(models.Model):
     """Verified WhatsApp phone number for Patient and Doctor password recovery."""
 
@@ -2062,12 +2159,6 @@ class WhatsAppOTPChallenge(models.Model):
     used_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
-    @staticmethod
-    def _compute_hash(phone: str, purpose: str, raw_otp: str) -> str:
-        from django.conf import settings
-        msg = f"{phone}|{purpose}|{raw_otp}".encode("utf-8")
-        return hmac.new(settings.SECRET_KEY.encode("utf-8"), msg, hashlib.sha256).hexdigest()
-
     @classmethod
     def issue(
         cls,
@@ -2079,36 +2170,16 @@ class WhatsAppOTPChallenge(models.Model):
         cooldown_seconds: int = 60,
         max_per_window: int = 5,
     ) -> tuple["WhatsAppOTPChallenge | None", str | None, int | None]:
-        """Issue hashed OTP respecting cooldown & window caps; returns (obj, raw_otp, retry_after)."""
-        from datetime import timedelta
-
-        now = timezone.now()
-        latest = cls.objects.filter(phone=phone, purpose=purpose).order_by("-created_at").first()
-        if latest and latest.used_at is None:
-            elapsed = (now - latest.created_at).total_seconds()
-            if elapsed < cooldown_seconds:
-                return None, None, max(1, int(cooldown_seconds - elapsed))
-
-        recent_count = cls.objects.filter(
-            phone=phone,
+        return _issue_otp_challenge(
+            cls,
+            target_field="phone",
+            target_value=phone,
             purpose=purpose,
-            created_at__gte=now - timedelta(minutes=15),
-        ).count()
-        if recent_count >= max_per_window:
-            return None, None, 120
-
-        # Invalidate previous unused challenges for this phone+purpose before issuing new code
-        cls.objects.filter(phone=phone, purpose=purpose, used_at__isnull=True).update(used_at=now)
-
-        raw_otp = f"{secrets.randbelow(900000) + 100000}"
-        obj = cls.objects.create(
             user=user,
-            phone=phone,
-            purpose=purpose,
-            otp_hash=cls._compute_hash(phone, purpose, raw_otp),
-            expires_at=now + timedelta(minutes=ttl_minutes),
+            ttl_minutes=ttl_minutes,
+            cooldown_seconds=cooldown_seconds,
+            max_per_window=max_per_window,
         )
-        return obj, raw_otp, None
 
     @classmethod
     def verify_and_consume(
@@ -2120,44 +2191,110 @@ class WhatsAppOTPChallenge(models.Model):
         user: User | None = None,
         max_attempts: int = 5,
     ) -> tuple[bool, str]:
-        """Atomically verify OTP in constant time, tracking attempts and marking single-use."""
-        now = timezone.now()
-        clean_otp = "".join(ch for ch in str(raw_otp or "").strip() if ch.isdigit())
-        if len(clean_otp) != 6:
-            return False, "Please enter a valid 6-digit OTP."
-
-        with transaction.atomic():
-            qs = cls.objects.select_for_update().filter(
-                phone=phone,
-                purpose=purpose,
-                used_at__isnull=True,
-                expires_at__gt=now,
-            )
-            if user is not None:
-                qs = qs.filter(user=user)
-            challenge = qs.order_by("-created_at").first()
-            if not challenge:
-                return False, "OTP is invalid or has expired. Please request a new code."
-
-            if challenge.attempts >= max_attempts:
-                challenge.used_at = now
-                challenge.save(update_fields=["used_at"])
-                return False, "Too many incorrect OTP attempts. Please request a new code."
-
-            expected = challenge.otp_hash
-            candidate = cls._compute_hash(phone, purpose, clean_otp)
-            if not hmac.compare_digest(expected, candidate):
-                challenge.attempts += 1
-                update_fields = ["attempts"]
-                if challenge.attempts >= max_attempts:
-                    challenge.used_at = now
-                    update_fields.append("used_at")
-                challenge.save(update_fields=update_fields)
-                return False, "Incorrect OTP. Please double-check your WhatsApp message."
-
-            challenge.used_at = now
-            challenge.save(update_fields=["used_at"])
-            return True, ""
+        return _verify_otp_challenge(
+            cls,
+            target_field="phone",
+            target_value=phone,
+            purpose=purpose,
+            raw_otp=raw_otp,
+            user=user,
+            max_attempts=max_attempts,
+            wrong_msg="Incorrect OTP. Please double-check your WhatsApp message.",
+        )
 
     def __str__(self) -> str:
         return f"WhatsAppOTP<{self.purpose} {self.phone}>"
+
+
+class UserVerifiedEmail(models.Model):
+    """Verified email address for Patient and Doctor password recovery."""
+
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="verified_email")
+    email = models.EmailField(db_index=True)
+    is_verified = models.BooleanField(default=False)
+    verified_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["email"],
+                condition=models.Q(is_verified=True),
+                name="uniq_verified_recovery_email",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"VerifiedEmail<{self.user.username}: {self.email} verified={self.is_verified}>"
+
+
+class EmailOTPChallenge(models.Model):
+    """Short-lived HMAC-hashed 6-digit OTP challenge for Email verification & password reset."""
+
+    PURPOSE_VERIFY_EMAIL = "verify_email"
+    PURPOSE_RESET_PASSWORD = "reset_password"
+    PURPOSE_CHOICES = [
+        (PURPOSE_VERIFY_EMAIL, "Verify Email"),
+        (PURPOSE_RESET_PASSWORD, "Reset Password"),
+    ]
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="email_otp_challenges",
+    )
+    email = models.EmailField(db_index=True)
+    purpose = models.CharField(max_length=24, choices=PURPOSE_CHOICES)
+    otp_hash = models.CharField(max_length=128)
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    @classmethod
+    def issue(
+        cls,
+        *,
+        email: str,
+        purpose: str,
+        user: User | None = None,
+        ttl_minutes: int = 5,
+        cooldown_seconds: int = 60,
+        max_per_window: int = 5,
+    ) -> tuple["EmailOTPChallenge | None", str | None, int | None]:
+        return _issue_otp_challenge(
+            cls,
+            target_field="email",
+            target_value=email,
+            purpose=purpose,
+            user=user,
+            ttl_minutes=ttl_minutes,
+            cooldown_seconds=cooldown_seconds,
+            max_per_window=max_per_window,
+        )
+
+    @classmethod
+    def verify_and_consume(
+        cls,
+        *,
+        email: str,
+        purpose: str,
+        raw_otp: str,
+        user: User | None = None,
+        max_attempts: int = 5,
+    ) -> tuple[bool, str]:
+        return _verify_otp_challenge(
+            cls,
+            target_field="email",
+            target_value=email,
+            purpose=purpose,
+            raw_otp=raw_otp,
+            user=user,
+            max_attempts=max_attempts,
+            wrong_msg="Incorrect OTP. Please double-check your email inbox.",
+        )
+
+    def __str__(self) -> str:
+        return f"EmailOTP<{self.purpose} {self.email}>"

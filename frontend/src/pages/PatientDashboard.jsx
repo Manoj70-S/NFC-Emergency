@@ -45,6 +45,7 @@ import StatusChip from '../components/ui/StatusChip';
 import Alert from '../components/ui/Alert';
 import Input from '../components/ui/Input';
 import ProtectedImage from '../components/ui/ProtectedImage';
+import EmailVerificationBanner from '../components/EmailVerificationBanner';
 import { Skeleton } from '../components/ui/Skeleton';
 
 function maskPhoneNumber(phone) {
@@ -1064,6 +1065,8 @@ export default function PatientDashboard() {
             {error}
           </Alert>
         )}
+
+        <EmailVerificationBanner />
 
         {/* AI Health Assistant Panel */}
         {showAiSummary && aiSummary && (

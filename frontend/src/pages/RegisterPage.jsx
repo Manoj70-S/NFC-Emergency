@@ -15,12 +15,17 @@ export default function RegisterPage() {
   const [formData, setFormData] = useState({
     username: '',
     email: '',
+    email_otp: '',
     password: '',
     first_name: '',
     last_name: '',
     license_no: '',
   });
 
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpBusy, setOtpBusy] = useState(false);
+  const [otpHint, setOtpHint] = useState(null);
+  const [devOtp, setDevOtp] = useState('');
   const [licenceDoc, setLicenceDoc] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -30,10 +35,43 @@ export default function RegisterPage() {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
+  const handleSendEmailOtp = async () => {
+    setError(null);
+    setOtpHint(null);
+    setDevOtp('');
+    if (!formData.email.trim()) {
+      setError('Enter your real email address first to receive a verification OTP.');
+      return;
+    }
+    setOtpBusy(true);
+    try {
+      const res = await apiRequest('/auth/register/send-email-otp/', {
+        method: 'POST',
+        body: JSON.stringify({ email: formData.email.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.detail || 'Failed to send email verification OTP.');
+        return;
+      }
+      setOtpSent(true);
+      setOtpHint(data.detail);
+      if (data.dev_otp) setDevOtp(data.dev_otp);
+    } catch {
+      setError('Network error sending email verification OTP.');
+    } finally {
+      setOtpBusy(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
     setSuccessMsg(null);
+    if (!formData.email_otp.trim()) {
+      setError('Please verify your email address via OTP before completing registration.');
+      return;
+    }
     setLoading(true);
 
     try {
@@ -42,7 +80,8 @@ export default function RegisterPage() {
         const fd = new FormData();
         fd.append('role', role);
         fd.append('username', formData.username);
-        fd.append('email', formData.email);
+        fd.append('email', formData.email.trim());
+        fd.append('email_otp', formData.email_otp.trim());
         fd.append('password', formData.password);
         fd.append('first_name', formData.first_name);
         fd.append('last_name', formData.last_name);
@@ -53,7 +92,8 @@ export default function RegisterPage() {
         const payload = {
           role,
           username: formData.username,
-          email: formData.email,
+          email: formData.email.trim(),
+          email_otp: formData.email_otp.trim(),
           password: formData.password,
           first_name: formData.first_name,
           last_name: formData.last_name,
@@ -177,16 +217,48 @@ export default function RegisterPage() {
                 autoComplete="username"
               />
 
-              <Input
-                label="Email Address"
-                type="email"
-                name="email"
-                required
-                value={formData.email}
-                onChange={handleChange}
-                placeholder="name@example.com"
-                autoComplete="email"
-              />
+              <div style={{ padding: '12px', borderRadius: '10px', border: '1px solid var(--color-border)', background: 'var(--color-bg-subtle)' }}>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                  <div style={{ flex: '1 1 200px', minWidth: 0 }}>
+                    <Input
+                      label="Email Address (Verified for Password Reset)"
+                      type="email"
+                      name="email"
+                      required
+                      value={formData.email}
+                      onChange={handleChange}
+                      placeholder="name@gmail.com"
+                      autoComplete="email"
+                    />
+                  </div>
+                  <Button type="button" variant="outline" size="md" loading={otpBusy} onClick={handleSendEmailOtp}>
+                    {otpSent ? 'Resend OTP' : 'Verify Email OTP'}
+                  </Button>
+                </div>
+                {otpHint && (
+                  <div style={{ fontSize: '12px', color: '#0369a1', marginTop: '6px' }}>{otpHint}</div>
+                )}
+                {devOtp && (
+                  <div style={{ fontSize: '12px', color: '#9a3412', marginTop: '4px' }}>
+                    Localhost Dev Email OTP: <strong>{devOtp}</strong>
+                  </div>
+                )}
+                {otpSent && (
+                  <div style={{ marginTop: '8px' }}>
+                    <Input
+                      label="Enter 6-Digit Email OTP"
+                      name="email_otp"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      required
+                      value={formData.email_otp}
+                      onChange={(e) => setFormData({ ...formData, email_otp: e.target.value.replace(/\D/g, '') })}
+                      placeholder="6-digit email verification code"
+                    />
+                  </div>
+                )}
+              </div>
 
               <Input
                 label="Password (min 8 chars)"

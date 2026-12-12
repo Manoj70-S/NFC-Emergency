@@ -144,6 +144,7 @@ REST_FRAMEWORK = {
         "biometric_verify": "15/minute",
         "biometric_enroll": "10/minute",
         "biometric_liveness": "30/minute",
+        "email_otp": "15/minute",
     },
     # Never expose internal error details to clients
     "EXCEPTION_HANDLER": "api.exceptions.custom_exception_handler",
@@ -367,3 +368,7 @@ HOSPITAL_FIXED_TARIFF = {
 INSURER_MAX_ITEM_AMOUNT = config("INSURER_MAX_ITEM_AMOUNT", default="25000.00")
 # Assumption: NIM confidence below this cut-off forces at least 'review' suggestion.
 INSURER_AI_CONFIDENCE_CUTOFF = config("INSURER_AI_CONFIDENCE_CUTOFF", default="0.65", cast=float)
+
+# ── Free Email OTP Webhook (Google Apps Script HTTPS Relay) ──────────────────
+EMAIL_OTP_WEBHOOK_URL = config("EMAIL_OTP_WEBHOOK_URL", default="")
+EMAIL_OTP_WEBHOOK_SECRET = config("EMAIL_OTP_WEBHOOK_SECRET", default="")
